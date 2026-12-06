@@ -14,7 +14,17 @@
     <p class="sub" id="metaLine">—</p>
   </div>
   <div class="topctl">
-    <button id="btnTheme" class="ghost">跟随系统</button>
+    <div class="seg" id="themeSeg" role="group" aria-label="外观主题">
+      <button type="button" data-mode="auto" title="跟随系统" aria-label="跟随系统">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.5a8.5 8.5 0 010 17z" fill="currentColor"/></svg>
+      </button>
+      <button type="button" data-mode="light" title="白天" aria-label="白天">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4L17 7M7 17l-1.6 1.6"/></g></svg>
+      </button>
+      <button type="button" data-mode="dark" title="黑夜" aria-label="黑夜">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.6A8.6 8.6 0 0110.4 3.5a8.6 8.6 0 1010.1 10.1z" fill="currentColor"/></svg>
+      </button>
+    </div>
     <label class="sel">关卡
       <select id="stageSel"></select>
     </label>
@@ -67,12 +77,16 @@
     </div>
   </section>
 
-  <aside class="side">
+  <div class="edgesensor" id="edgeSensor"></div>
+  <aside class="side" id="side">
     <nav class="tabs" id="tabs">
       <button data-tab="stages" class="on">关卡</button>
       <button data-tab="wrong">错题库</button>
       <button data-tab="save">存档</button>
       <button data-tab="cfg">设置</button>
+      <button type="button" id="btnPin" title="钉住侧栏，答题时不自动收起">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.2 2.6l7.2 7.2-2.1 2.1-1.1-.3-4.6 4.6.4 2.6-1.8 1.8-4.5-4.5L2.2 18 2 16.2l2.6.4 4.6-4.6-.3-1.1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+      </button>
     </nav>
 
     <section class="panel on" data-panel="stages">

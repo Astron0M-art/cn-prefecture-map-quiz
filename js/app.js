@@ -42,7 +42,7 @@
   function blank() {
     return {
       version: 1,
-      settings: { prefix: true, clickFill: false, labels: true, master: 2, secPerCity: 20, theme: 'auto' },
+      settings: { prefix: true, clickFill: false, labels: true, master: 2, secPerCity: 20, theme: 'auto', pinRail: false },
       wrong: {},   // adcode -> {w 累计错次, s 连续答对, t 最近答错时间}
       best: {},    // stageKey -> {ok, total, sec, at, cleared}
       history: []
@@ -277,6 +277,52 @@
   }
   function onMouseUp() { drag = null; }
 
+  /* ---------------- 答题时收起侧栏 ---------------- */
+
+  var sideEl = null, sensorEl = null, bodyEl = null;
+  var peekTimer = null;
+
+  function railWanted() {
+    return R.running && !R.paused && !store.settings.pinRail;
+  }
+
+  function syncRail() {
+    if (!bodyEl) return;
+    var on = railWanted();
+    if (on === bodyEl.classList.contains('rail')) {
+      if (!on) sideEl.classList.remove('peek');
+      return;
+    }
+    bodyEl.classList.toggle('rail', on);
+    if (!on) sideEl.classList.remove('peek');
+    // 布局宽度变了，地图要重算一次比例；只在切这一刀时发生一次，不是每帧
+    requestAnimationFrame(renderMap);
+  }
+
+  function peek(on) {
+    if (!bodyEl || !bodyEl.classList.contains('rail')) return;
+    clearTimeout(peekTimer);
+    if (on) sideEl.classList.add('peek');
+    else peekTimer = setTimeout(function () { sideEl.classList.remove('peek'); }, 260);
+  }
+
+  function bindRail() {
+    bodyEl = document.querySelector('.body');
+    sideEl = $('side');
+    sensorEl = $('edgeSensor');
+    sensorEl.addEventListener('mouseenter', function () { peek(true); });
+    sensorEl.addEventListener('mouseleave', function () { peek(false); });
+    sideEl.addEventListener('mouseenter', function () { peek(true); });
+    sideEl.addEventListener('mouseleave', function () { peek(false); });
+    $('btnPin').addEventListener('click', function () {
+      store.settings.pinRail = !store.settings.pinRail;
+      this.classList.toggle('on', store.settings.pinRail);
+      this.title = store.settings.pinRail ? '已钉住：答题时侧栏保持展开（点击取消）' : '钉住侧栏，答题时不自动收起';
+      save();
+      syncRail();
+    });
+  }
+
   /* ---------------- 对局状态 ---------------- */
 
   var R = {
@@ -322,6 +368,7 @@
     renderMap();
     syncHud();
     syncButtons();
+    syncRail();
     renderStageList();
     if (stage.key === 'wrong' && !R.codes.length) hint('错题库是空的，先去练几关。');
     else if (autostart) start();
@@ -344,6 +391,7 @@
     $('mask').hidden = true;
     $('input').focus();
     syncHud(); syncButtons();
+    syncRail();
     hint('共 ' + R.codes.length + ' 个' + (R.limitMs ? '，限时 ' + fmt(R.limitMs) : '，不限时') + '。自动匹配，无需回车。');
   }
 
@@ -375,6 +423,7 @@
     if (R.paused) { R.paused = false; R.base = Date.now(); startClock(); $('mask').hidden = true; }
     else { R.paused = true; R.acc = elapsed(); stopClock(); showMask('已暂停', '计时停了，随时继续。', []); }
     syncButtons();
+    syncRail();
   }
 
   function syncButtons() {
@@ -511,6 +560,7 @@
     syncHud(); syncButtons();
     renderWrongTable(); renderStageList(); renderGlobalStat();
     showMask(title, '用时 ' + fmt(sec) + '　写出 ' + R.ok.size + '/' + R.codes.length + '　未写出 ' + missedCodes.length + ' 个', missedCodes);
+    syncRail();
   }
 
   function showMask(title, summary, missedCodes) {
@@ -602,7 +652,7 @@
       '<span>错题库</span><b>' + Object.keys(store.wrong).length + ' 个</b>' +
       '<span>累计测验</span><b>' + runs + ' 场</b>' +
       '<span>最近一场</span><b>' + (last ? new Date(last.at).toLocaleString('zh-CN') + '　' + last.stage + ' ' + last.ok + '/' + last.total : '—') + '</b>' +
-      '<span>通关用时合计</span><b>' + (bestTime ? fmt(bestTime * 1000) : '—') + '</b>';
+      '<span>通关用时合计</span><b>' + (bestTime ? fmt(bestTime) : '—') + '</b>';
   }
 
   /* ---------------- 地图交互 ---------------- */
@@ -744,10 +794,13 @@
   var THEME_LABEL = { auto: '跟随系统', light: '白天', dark: '黑夜' };
 
   function applyTheme() {
-    document.documentElement.setAttribute('data-theme', resolvedTheme());
     var t = store.settings.theme || 'auto';
-    $('btnTheme').textContent = THEME_LABEL[t];
-    $('btnTheme').title = '主题：' + THEME_LABEL[t] + '，点击循环切换';
+    document.documentElement.setAttribute('data-theme', resolvedTheme());
+    [].forEach.call(document.querySelectorAll('#themeSeg button'), function (b) {
+      b.classList.toggle('on', b.dataset.mode === t);
+    });
+    var seg = $('themeSeg');
+    if (seg) seg.title = '外观主题：' + THEME_LABEL[t] + '（当前实际 ' + resolvedTheme() + '）';
     var sel2 = $('optTheme');
     if (sel2) sel2.value = t;
   }
@@ -756,13 +809,6 @@
     store.settings.theme = t;
     save();
     applyTheme();
-  }
-
-  function cycleTheme() {
-    var order = ['auto', 'light', 'dark'];
-    var next = order[(order.indexOf(store.settings.theme || 'auto') + 1) % order.length];
-    setTheme(next);
-    toast('主题：' + THEME_LABEL[next]);
   }
 
   function applySettings() {
@@ -853,7 +899,9 @@
     $('btnImportMerge').addEventListener('click', function () { pickFile('merge'); });
     $('btnImportOverwrite').addEventListener('click', function () { pickFile('overwrite'); });
 
-    $('btnTheme').addEventListener('click', cycleTheme);
+    [].forEach.call(document.querySelectorAll('#themeSeg button'), function (b) {
+      b.addEventListener('click', function () { setTheme(b.dataset.mode); });
+    });
     $('optTheme').addEventListener('change', function () { setTheme(this.value); });
     if (mq) {
       var onSys = function () { if ((store.settings.theme || 'auto') === 'auto') applyTheme(); };
@@ -876,14 +924,18 @@
       clearTimeout(rt);
       rt = setTimeout(function () { if (R.running) { R.acc = elapsed(); R.base = Date.now(); } renderMap(); }, 180);
     });
+
+    bindRail();
+    $('btnPin').classList.toggle('on', !!store.settings.pinRail);
   }
 
   /* ---------------- 启动 ---------------- */
 
   function boot() {
     var m = DATA.meta;
-    $('metaLine').textContent = m.unitCount + ' 个地级行政区可练 · ' + m.scope +
-      ' · 数据 ' + m.generatedAt + ' · ' + m.source;
+    var line = $('metaLine');
+    line.textContent = m.unitCount + ' 个地级行政区 · 不含港澳台 · 数据 ' + m.generatedAt;
+    line.title = m.scope + ' · 边界数据源：' + m.source;
     applySettings();
     bind();
     renderWrongTable();
