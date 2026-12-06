@@ -30,13 +30,10 @@
 
   /* ---------------- 关卡定义 ---------------- */
 
-  var NON_QUIZ = units.filter(function (u) { return !u.quiz; }).map(function (u) { return u.adcode; });
-  var QUIZ = units.filter(function (u) { return u.quiz; }).map(function (u) { return u.adcode; });
-
   var STAGES = DATA.stages.map(function (s) {
     return { key: 's' + s.adcode, label: s.short, full: s.name, codes: s.units.slice() };
   });
-  var NATIONAL = { key: 'all', label: '全国', full: '全国 ' + QUIZ.length + ' 个地级市（直辖市只做底图）', codes: QUIZ };
+  var NATIONAL = { key: 'all', label: '全国', full: '全国 ' + units.length + ' 个地级行政区（含 4 直辖市）', codes: units.map(function (u) { return u.adcode; }) };
   var WRONG = { key: 'wrong', label: '错题库', full: '只练没写出来的城市', codes: [] };
   var ALL_SELECTS = [WRONG, NATIONAL].concat(STAGES);
 
@@ -192,7 +189,7 @@
       var u = byCode[c]; if (!u) return;
       var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       p.setAttribute('d', pathOf(u));
-      p.setAttribute('class', 'u' + (u.quiz ? '' : ' bg'));
+      p.setAttribute('class', 'u' + (view.bgCodes.indexOf(c) >= 0 ? ' bg' : ''));
       p.dataset.code = c;
       if (R.ok.has(c)) p.classList.add('done');
       p.addEventListener('mouseenter', onHover);
@@ -316,8 +313,6 @@
     if (stage.key === 'wrong') {
       view.bgCodes = units.map(function (u) { return u.adcode; })
         .filter(function (c) { return R.codes.indexOf(c) < 0; });
-    } else if (stage.key === 'all') {
-      view.bgCodes = NON_QUIZ;
     } else {
       view.bgCodes = [];
     }
@@ -422,11 +417,6 @@
     return null;
   }
 
-  function isNonQuiz(raw) {
-    var q = norm(raw);
-    return units.some(function (u) { return !u.quiz && u.keys.indexOf(q) >= 0; });
-  }
-
   function onInput() {
     if (composing || R.paused) return;
     var v = $('input').value;
@@ -440,7 +430,6 @@
     var m = match(v);
     if (m && m.hit) { hit(m.hit); }
     else if (m && m.multi) { hint('「' + v + '」还分不出：' + m.multi.map(function (u) { return u.name; }).join('、')); }
-    else if (isNonQuiz(v)) { hint('「' + v + '」是直辖市，只画在底图上，不参与答题。'); }
     else if (norm(v).length >= 3) {
       $('input').classList.add('shake');
       setTimeout(function () { $('input').classList.remove('shake'); }, 300);
@@ -626,7 +615,6 @@
     if (!u) return;
     var t = $('tipbox');
     t.hidden = false;
-    if (!u.quiz) { t.textContent = u.name + '　（只做底图，不答题）'; return; }
     if (R.ok.has(u.adcode)) { t.textContent = '✓ ' + u.name + '　' + u.provName; return; }
     if (canReveal()) { t.textContent = u.name + '　' + u.provName + '　未写出'; return; }
     t.textContent = '未写出';
@@ -635,7 +623,8 @@
 
   function onClickRegion(e) {
     var u = byCode[+e.target.dataset.code];
-    if (!u || !u.quiz) return;
+    if (!u) return;
+    if (view.bgCodes.indexOf(u.adcode) >= 0) return;
     if (R.ok.has(u.adcode)) return;
     if (store.settings.clickFill && R.running && !R.paused) { hit(u); return; }
     if (canReveal()) {
@@ -893,7 +882,7 @@
 
   function boot() {
     var m = DATA.meta;
-    $('metaLine').textContent = m.unitCount + ' 个地级市可练 · ' + m.scope +
+    $('metaLine').textContent = m.unitCount + ' 个地级行政区可练 · ' + m.scope +
       ' · 数据 ' + m.generatedAt + ' · ' + m.source;
     applySettings();
     bind();

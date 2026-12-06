@@ -141,7 +141,6 @@ async function main() {
         name: p.name,
         prov: Number(code),
         provName: pname.short,
-        quiz: 1,
         aliases: buildAliases(p.name),
         geom: toMultiPolygon(f.geometry),
       });
@@ -164,16 +163,15 @@ async function main() {
       name: f.properties.name,
       prov: Number(code),
       provName: '直辖市',
-      quiz: 0,
       aliases: buildAliases(f.properties.name),
       geom: toMultiPolygon(f.geometry),
     });
   }
-  // 直辖市只做底图，不参与答题，也不单独立关
+  // 直辖市不单独立关（不像广东、广西那样占一个选项），但全国关卡里照常可答
 
   // 别名冲突体检：只在可答题的单位之间比，抢答案才会出问题
   const byAlias = new Map();
-  for (const u of units.filter(x => x.quiz)) {
+  for (const u of units) {
     for (const a of [...u.aliases, u.name]) {
       if (!byAlias.has(a)) byAlias.set(a, []);
       byAlias.get(a).push(u.name);
@@ -188,9 +186,8 @@ async function main() {
       generatedAt: new Date().toISOString().slice(0, 10),
       source: '阿里云 DataV.GeoAtlas areas_v3/bound',
       precision: PRECISION,
-      unitCount: units.filter(u => u.quiz).length,
-      extraCount: units.filter(u => !u.quiz).length,
-      scope: '31 个省级单位的地级行政区，不含港澳台；直辖市只做底图不答题',
+      unitCount: units.length,
+      scope: '31 个省级单位的地级行政区，不含港澳台；直辖市不单独立关但全国关卡可答',
     },
     stages: stages.map(s => ({
       adcode: s.adcode, name: s.name, short: s.short,
@@ -205,7 +202,7 @@ async function main() {
 
   console.log('省级关卡数：', stages.length);
   console.log('可答题单位：', data.meta.unitCount);
-  console.log('只做底图（直辖市）：', data.meta.extraCount);
+  console.log('其中直辖市：', units.filter(u => u.provName === '直辖市').length);
   console.log('几何要素合计：', units.length);
   console.log('其中「市」：', units.filter(u => u.name.endsWith('市')).length);
   console.log('自治州/盟/地区/林区/县：', units.filter(u => !u.name.endsWith('市')).length);
