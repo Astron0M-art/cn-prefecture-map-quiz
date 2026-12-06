@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+// 从阿里云 DataV.GeoAtlas 拉取省级边界，合并成全国地级行政区图层，生成 js/data.js。
+// 原始下载缓存在 .cache/prov，重复执行只补不重下。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CACHE = path.join(ROOT, '.cache', 'prov');
+const SRC = 'https://geo.datav.aliyun.com/areas_v3/bound/';
+
+// 27 个有地级下钻的省区
+const PROVINCES = [
+  '130000', '140000', '150000', '210000', '220000', '230000',
+  '320000', '330000', '340000', '350000', '360000', '370000',
+  '410000', '420000', '430000', '440000', '450000', '460000',
+  '510000', '520000', '530000', '540000',
+  '610000', '620000', '630000', '640000', '650000',
+];
+
+// 4 个直辖市，整体各算一个地级单位
+const ZXS = ['110000', '120000', '310000', '500000'];
+
+const PRECISION = 4;
+
+const ETHNIC = [
+  '蒙古族', '回族', '藏族', '维吾尔族', '苗族', '彝族', '壮族', '布依族', '朝鲜族', '满族',
+  '侗族', '瑶族', '白族', '土家族', '哈尼族', '哈萨克族', '傣族', '黎族', '傈僳族', '佤族',
+  '畲族', '高山族', '拉祜族', '水族', '东乡族', '纳西族', '景颇族', '柯尔克孜族', '土族',
+  '达斡尔族', '仫佬族', '羌族', '布朗族', '撒拉族', '毛南族', '仡佬族', '锡伯族', '阿昌族',
+  '普米族', '塔吉克族', '怒族', '乌孜别克族', '俄罗斯族', '鄂温克族', '德昂族', '保安族',
+  '裕固族', '京族', '塔塔尔族', '独龙族', '鄂伦春族', '赫哲族', '门巴族', '珞巴族', '基诺族',
+];
+
+async function load(code, full) {
+  const remote = full ? code + '_full' : code;
+  const file = path.join(CACHE, remote + '.json');
+  if (fs.existsSync(file)) {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* 缓存损坏则重下 */ }
+  }
+  const url = SRC + remote + '.json';
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`拉取失败 ${url} HTTP ${res.status}`);
+  const text = await res.text();
+  if (!text.startsWith('{')) throw new Error(`${url} 返回的不是 JSON`);
+  fs.writeFileSync(file, text);
+  return JSON.parse(text);
+}
+
+function roundCoords(ring) {
+  return ring.map(pt => [
+    Number(pt[0].toFixed(PRECISION)),
+    Number(pt[1].toFixed(PRECISION)),
+  ]);
+}
+
+// 统一成 MultiPolygon 坐标结构：[多边形[环[点[x,y]]]]
+function toMultiPolygon(geometry) {
+  if (geometry.type === 'MultiPolygon') {
+    return geometry.coordinates.map(poly => poly.map(roundCoords));
+  }
+  if (geometry.type === 'Polygon') {
+    return [geometry.coordinates.map(roundCoords)];
+  }
+  throw new Error('未知几何类型 ' + geometry.type);
+}
+
+function provinceShort(name) {
+  if (PROV_SHORT[name]) return PROV_SHORT[name];
+  if (name.endsWith('省')) return name.slice(0, -1);
+  if (name.includes('特别行政区')) return name.slice(0, name.indexOf('特别行政区'));
+  return name;
+}
+
+// 自治区按习惯简称截，不能只截到「自治区」前面（会剩成「宁夏回族」）
+const PROV_SHORT = {
+  内蒙古自治区: '内蒙古',
+  广西壮族自治区: '广西',
+  西藏自治区: '西藏',
+  宁夏回族自治区: '宁夏',
+  新疆维吾尔自治区: '新疆',
+  北京市: '北京',
+  天津市: '天津',
+  上海市: '上海',
+  重庆市: '重庆',
+};
+
+// 去掉民族名，取出地名本体：恩施土家族苗族自治州 -> 恩施
+function stripEthnic(body) {
+  let best = null;
+  for (const e of ETHNIC) {
+    const variants = [e];
+    const stem = e.replace(/族$/, '');
+    if (stem.length >= 2) variants.push(stem);
+    for (const v of variants) {
+      const idx = body.indexOf(v);
+      if (idx <= 0) continue;
+      if (!best || idx < best.idx || (idx === best.idx && v.length > best.len)) {
+        best = { idx, len: v.length };
+      }
+    }
+  }
+  return best ? body.slice(0, best.idx) : null;
+}
+
+function buildAliases(name) {
+  const out = new Set();
+  if (name.endsWith('自治州') || name.endsWith('自治县')) {
+    const tail = name.endsWith('自治州') ? '自治州' : '自治县';
+    const body = name.slice(0, -tail.length);
+    const base = stripEthnic(body);
+    if (base) {
+      out.add(base);
+      if (tail === '自治州') out.add(base + '州');
+    }
+  } else if (name.endsWith('地区')) {
+    out.add(name.slice(0, -2));
+  } else if (name.endsWith('林区')) {
+    out.add(name.slice(0, -2));
+  } else if (name.endsWith('盟') || name.endsWith('市') || name.endsWith('县')) {
+    out.add(name.slice(0, -1));
+  }
+  return [...out].filter(a => a && a !== name);
+}
+
+async function main() {
+  fs.mkdirSync(CACHE, { recursive: true });
+  const units = [];
+  const stages = [];
+
+  for (const code of PROVINCES) {
+    const fc = await load(code, true);
+    const pname = await provinceName(code);
+    const adcodes = [];
+    for (const f of fc.features) {
+      const p = f.properties;
+      if (p.level !== 'city') continue;
+      adcodes.push(p.adcode);
+      units.push({
+        adcode: p.adcode,
+        name: p.name,
+        prov: Number(code),
+        provName: pname.short,
+        quiz: 1,
+        aliases: buildAliases(p.name),
+        geom: toMultiPolygon(f.geometry),
+      });
+    }
+    stages.push({
+      adcode: Number(code),
+      name: pname.full,
+      short: pname.short,
+      units: adcodes,
+    });
+  }
+
+  const zxCodes = [];
+  for (const code of ZXS) {
+    const fc = await load(code, false);
+    const f = fc.features[0];
+    zxCodes.push(Number(code));
+    units.push({
+      adcode: Number(code),
+      name: f.properties.name,
+      prov: Number(code),
+      provName: '直辖市',
+      quiz: 0,
+      aliases: buildAliases(f.properties.name),
+      geom: toMultiPolygon(f.geometry),
+    });
+  }
+  // 直辖市只做底图，不参与答题，也不单独立关
+
+  // 别名冲突体检：只在可答题的单位之间比，抢答案才会出问题
+  const byAlias = new Map();
+  for (const u of units.filter(x => x.quiz)) {
+    for (const a of [...u.aliases, u.name]) {
+      if (!byAlias.has(a)) byAlias.set(a, []);
+      byAlias.get(a).push(u.name);
+    }
+  }
+  const clashes = [...byAlias.entries()].filter(([, v]) => v.length > 1);
+
+  stages.sort((a, b) => a.units.length - b.units.length || a.adcode - b.adcode);
+
+  const data = {
+    meta: {
+      generatedAt: new Date().toISOString().slice(0, 10),
+      source: '阿里云 DataV.GeoAtlas areas_v3/bound',
+      precision: PRECISION,
+      unitCount: units.filter(u => u.quiz).length,
+      extraCount: units.filter(u => !u.quiz).length,
+      scope: '31 个省级单位的地级行政区，不含港澳台；直辖市只做底图不答题',
+    },
+    stages: stages.map(s => ({
+      adcode: s.adcode, name: s.name, short: s.short,
+      count: s.units.length, units: s.units,
+    })),
+    units,
+  };
+
+  const banner = '/* 由 tools/build-data.mjs 自动生成，勿手改。数据源：阿里云 DataV.GeoAtlas */\n';
+  const js = banner + 'window.CN_DATA = ' + JSON.stringify(data) + ';\n';
+  fs.writeFileSync(path.join(ROOT, 'js', 'data.js'), js);
+
+  console.log('省级关卡数：', stages.length);
+  console.log('可答题单位：', data.meta.unitCount);
+  console.log('只做底图（直辖市）：', data.meta.extraCount);
+  console.log('几何要素合计：', units.length);
+  console.log('其中「市」：', units.filter(u => u.name.endsWith('市')).length);
+  console.log('自治州/盟/地区/林区/县：', units.filter(u => !u.name.endsWith('市')).length);
+  console.log('产物体积：', (fs.statSync(path.join(ROOT, 'js', 'data.js')).size / 1048576).toFixed(2), 'MB');
+  console.log('全局别名冲突：', clashes.length ? clashes.map(([a, v]) => `${a}->${v.join('/')}`).join('; ') : '无');
+  const noAlias = units.filter(u => !u.aliases.length);
+  console.log('无简称可用：', noAlias.length ? noAlias.map(u => u.name).join(', ') : '无');
+}
+
+const PROV_NAMES = {
+  '130000': '河北省', '140000': '山西省', '150000': '内蒙古自治区', '210000': '辽宁省',
+  '220000': '吉林省', '230000': '黑龙江省', '320000': '江苏省', '330000': '浙江省',
+  '340000': '安徽省', '350000': '福建省', '360000': '江西省', '370000': '山东省',
+  '410000': '河南省', '420000': '湖北省', '430000': '湖南省', '440000': '广东省',
+  '450000': '广西壮族自治区', '460000': '海南省', '510000': '四川省', '520000': '贵州省',
+  '530000': '云南省', '540000': '西藏自治区', '610000': '陕西省', '620000': '甘肃省',
+  '630000': '青海省', '640000': '宁夏回族自治区', '650000': '新疆维吾尔自治区',
+  '110000': '北京市', '120000': '天津市', '310000': '上海市', '500000': '重庆市',
+};
+async function provinceName(code) {
+  const full = PROV_NAMES[code];
+  if (!full) throw new Error('未知省级代码 ' + code);
+  return { full, short: provinceShort(full) };
+}
+
+main().catch(e => { console.error('构建失败：', e.message); process.exit(1); });
