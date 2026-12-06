@@ -22,8 +22,20 @@ const PROVINCES = [
 const ZXS = ['110000', '120000', '310000', '500000'];
 
 // 台湾省与两个特别行政区。中国地图必须完整画出，缺任一处都算错误产物。
-// DataV 没有台湾的地级下钻（710000_full 为 404），所以按省级轮廓整块入库。
-const TGB = ['710000', '810000', '820000'];
+// DataV 两代接口都没有台湾子级，县市界改用 ronnywang/twgeojson（内政部县市界，2010 版）
+const TGB = ['810000', '820000'];
+const TW_FILE = 'twcounty2010.3.json';
+const TW_URL = 'https://raw.githubusercontent.com/ronnywang/twgeojson/master/twcounty2010.3.json';
+
+// 该源为繁体；桃园 2010 年尚为县，2014 升格直辖市，此处归一
+const TW_NAME = {
+  臺北市: '台北市', 新北市: '新北市', 桃園縣: '桃园市', 臺中市: '台中市',
+  臺南市: '台南市', 高雄市: '高雄市', 基隆市: '基隆市', 新竹市: '新竹市',
+  嘉義市: '嘉义市', 新竹縣: '新竹县', 苗栗縣: '苗栗县', 彰化縣: '彰化县',
+  南投縣: '南投县', 雲林縣: '云林县', 嘉義縣: '嘉义县', 屏東縣: '屏东县',
+  宜蘭縣: '宜兰县', 臺東縣: '台东县', 花蓮縣: '花莲县', 澎湖縣: '澎湖县',
+  金門縣: '金门县', 連江縣: '连江县',
+};
 
 // 南海九段线，藏在 100000_full.json 里，adcode 为 100000_JD
 const NINE_DASH = '100000_JD';
@@ -134,6 +146,17 @@ function buildAliases(name) {
   return [...out].filter(a => a && a !== name);
 }
 
+async function loadFile(name, url) {
+  const file = path.join(ROOT, '.cache', name);
+  if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8');
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('拉取失败 ' + url + ' HTTP ' + res.status);
+  const text = await res.text();
+  if (!text.startsWith('{')) throw new Error(url + ' 返回的不是 JSON');
+  fs.writeFileSync(file, text);
+  return text;
+}
+
 async function main() {
   fs.mkdirSync(CACHE, { recursive: true });
   const units = [];
@@ -194,6 +217,28 @@ async function main() {
     });
   }
 
+  // 台湾省 22 个县市，作为独立关卡与广东广西并列
+  const twRaw = await loadFile(TW_FILE, TW_URL);
+  const twfc = JSON.parse(twRaw);
+  if (twfc.features.length !== 22) throw new Error('台湾县市数量异常：' + twfc.features.length + '，应为 22');
+  const twCodes = [];
+  twfc.features.forEach(function (f, i) {
+    const trad = f.properties.county;
+    const name = TW_NAME[trad];
+    if (!name) throw new Error('未登记的台湾县市名：' + trad);
+    const code = 710001 + i;   // 本项目内部编号，非国标 adcode
+    twCodes.push(code);
+    units.push({
+      adcode: code,
+      name: name,
+      prov: 710000,
+      provName: '台湾省',
+      aliases: buildAliases(name),
+      geom: toMultiPolygon(f.geometry),
+    });
+  });
+  stages.push({ adcode: 710000, name: '台湾省', short: '台湾', units: twCodes });
+
   // 九段线：不是行政区，单独存一份几何，渲染时永远画在南海，不参与答题也不参与视野裁剪
   const nat = await load('100000', true);
   const jd = nat.features.find(x => String(x.properties.adcode) === NINE_DASH);
@@ -218,7 +263,7 @@ async function main() {
       source: '阿里云 DataV.GeoAtlas areas_v3/bound',
       precision: PRECISION,
       unitCount: units.length,
-      scope: '全国 34 个省级单位完整覆盖，含台湾省、香港、澳门与南海九段线',
+      scope: '全国 34 个省级单位完整覆盖，台湾省下辖 22 个县市，含港澳与南海九段线',
     },
     stages: stages.map(s => ({
       adcode: s.adcode, name: s.name, short: s.short,
@@ -230,10 +275,13 @@ async function main() {
 
   // 完整性闸门：必须在落盘之前，否则等于先写出一张缺角的地图再报错
   const must = [
-    ['710000', '台湾省'], ['810000', '香港特别行政区'], ['820000', '澳门特别行政区'],
+    ['香港特别行政区', u => u.adcode === 810000],
+    ['澳门特别行政区', u => u.adcode === 820000],
   ];
-  const missing = must.filter(([c]) => !units.some(u => u.adcode === Number(c)));
-  if (missing.length) throw new Error('领土要素缺失：' + missing.map(m => m[1]).join('、') + '，不生成产物');
+  const missing = must.filter(([n, test]) => !units.some(test));
+  const twCount = units.filter(u => u.prov === 710000).length;
+  if (twCount !== 22) missing.push(['台湾省县市（现有 ' + twCount + '/22）', 1]);
+  if (missing.length) throw new Error('领土要素缺失：' + missing.map(m => m[0]).join('、') + '，不生成产物');
   if (!data.nineDash || !data.nineDash.length) throw new Error('九段线缺失，不生成产物');
 
   const banner = '/* 由 tools/build-data.mjs 自动生成，勿手改。数据源：阿里云 DataV.GeoAtlas */\n';
@@ -243,7 +291,7 @@ async function main() {
   console.log('省级关卡数：', stages.length);
   console.log('可答题单位：', data.meta.unitCount);
   console.log('其中直辖市：', units.filter(u => u.provName === '直辖市').length);
-  console.log('领土完整性：台湾省 ' + units.filter(u => u.adcode === 710000).length +
+  console.log('领土完整性：台湾省 ' + units.filter(u => u.prov === 710000).length + ' 县市' +
     ' / 香港 ' + units.filter(u => u.adcode === 810000).length +
     ' / 澳门 ' + units.filter(u => u.adcode === 820000).length +
     ' / 九段线 ' + data.nineDash.length + ' 段');

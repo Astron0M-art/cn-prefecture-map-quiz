@@ -974,7 +974,7 @@
   function boot() {
     var m = DATA.meta;
     var line = $('metaLine');
-    line.textContent = m.unitCount + ' 个地级行政区 · 含台湾省与港澳 · 数据 ' + m.generatedAt;
+    line.textContent = m.unitCount + ' 个地级行政区 · 含台湾省 22 县市与港澳 · 数据 ' + m.generatedAt;
     line.title = m.scope + ' · 边界数据源：' + m.source;
     applySettings();
     bind();
