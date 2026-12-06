@@ -6,9 +6,84 @@
   --ink2: #6b7580;
   --ok: #2f9e44;
   --ok-soft: #d3f2d8;
+  --ok-bg: #f2fbf4;
+  --ok-line: #b2f2bb;
   --bad: #e03131;
+  --bad-bg: #fff5f5;
+  --bad-line: #ffd6d6;
   --accent: #1c7ed6;
+  --accent-bg: #e7f1fb;
+  --tab-bg: #f7fbff;
+  --hover: #f1f3f5;
+  --tbl-line: #f0f2f4;
+  --bar-track: #e6e9ed;
+  --bar-a: #69db7c;
+  --bar-b: #2f9e44;
+  --map-idle: #edeff2;
+  --map-idle-line: #b9c0c8;
+  --map-zz: #dfe3e8;
+  --map-zz-line: #c2c9d1;
+  --overlay: rgba(246,247,249,.93);
+  --chip: rgba(255,255,255,.92);
+  --tip-bg: rgba(28,33,38,.9);
+  --tip-ink: #fff;
+  --label-line: rgba(0,0,0,.28);
+  --shadow: 0 12px 40px rgba(0,0,0,.10);
+  --focus: rgba(28,126,214,.35);
+  --region-stroke: #fff;
+  --flash: #37b24d;
+  --wrong: #f3a6a6;
+  --wrong-ink: #c92a2a;
+  --primary-hover: #1868b0;
+  --btn-hover-bg: #f8f9fa;
+  --btn-hover-line: #c3c9d0;
+  --danger-line: #ffc9c9;
+  --th-bg: #fff;
   --radius: 10px;
+}
+
+/* 暗色：地图区块和状态色都单独调过，不是简单反色，保证绿/红在深底上仍可辨 */
+[data-theme="dark"] {
+  --bg: #14171b;
+  --card: #1e2228;
+  --line: #313841;
+  --ink: #e6e9ed;
+  --ink2: #98a2ae;
+  --ok: #51cf66;
+  --ok-soft: #2b6b3a;
+  --ok-bg: #17301f;
+  --ok-line: #2f7a42;
+  --bad: #ff6b6b;
+  --bad-bg: #331c1e;
+  --bad-line: #6b3030;
+  --accent: #4dabf7;
+  --accent-bg: #1b3550;
+  --tab-bg: #1a2836;
+  --hover: #262d36;
+  --tbl-line: #2b323a;
+  --bar-track: #2f353d;
+  --bar-a: #51cf66;
+  --bar-b: #2f9e44;
+  --map-idle: #2b3138;
+  --map-idle-line: #4a535e;
+  --map-zz: #232830;
+  --map-zz-line: #3d4650;
+  --overlay: rgba(20,23,27,.93);
+  --chip: rgba(30,34,40,.92);
+  --tip-bg: rgba(0,0,0,.86);
+  --tip-ink: #f1f3f5;
+  --label-line: rgba(0,0,0,.65);
+  --shadow: 0 12px 40px rgba(0,0,0,.55);
+  --focus: rgba(77,171,247,.45);
+  --region-stroke: #14171b;
+  --flash: #69db7c;
+  --wrong: #a85555;
+  --wrong-ink: #ffa8a8;
+  --primary-hover: #74c0fc;
+  --btn-hover-bg: #262d36;
+  --btn-hover-line: #454d57;
+  --danger-line: #6b3030;
+  --th-bg: #1e2228;
 }
 
 * { box-sizing: border-box; }
@@ -44,12 +119,12 @@ body {
 select, input[type=text] {
   font: inherit;
   color: var(--ink);
-  background: #fff;
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 7px 10px;
 }
-select:focus, input[type=text]:focus { outline: 2px solid rgba(28,126,214,.35); border-color: var(--accent); }
+select:focus, input[type=text]:focus { outline: 2px solid var(--focus); border-color: var(--accent); }
 
 /* ---------- 计分条 ---------- */
 .hud {
@@ -70,10 +145,10 @@ select:focus, input[type=text]:focus { outline: 2px solid rgba(28,126,214,.35); 
   font-size: 13px;
   color: var(--ink2);
 }
-.chip.ok { color: var(--ok); border-color: #b2f2bb; background: #f2fbf4; }
-.chip.miss { color: var(--bad); border-color: #ffd6d6; background: #fff5f5; }
-.bar { flex: 1; height: 7px; background: #e6e9ed; border-radius: 999px; overflow: hidden; }
-.bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #69db7c, #2f9e44); transition: width .25s ease; }
+.chip.ok { color: var(--ok); border-color: var(--ok-line); background: var(--ok-bg); }
+.chip.miss { color: var(--bad); border-color: var(--bad-line); background: var(--bad-bg); }
+.bar { flex: 1; height: 7px; background: var(--bar-track); border-radius: 999px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--bar-a), var(--bar-b)); transition: width .25s ease; }
 .stageName { font-size: 13px; color: var(--ink2); white-space: nowrap; }
 
 /* ---------- 输入行 ---------- */
@@ -92,15 +167,15 @@ button {
   padding: 7px 16px;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--card);
   color: var(--ink);
   cursor: pointer;
 }
-button:hover:not(:disabled) { border-color: #c3c9d0; background: #f8f9fa; }
+button:hover:not(:disabled) { border-color: var(--btn-hover-line); background: var(--btn-hover-bg); }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.primary:hover:not(:disabled) { background: #1868b0; border-color: #1868b0; }
-button.danger { color: var(--bad); border-color: #ffc9c9; }
+button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+button.danger { color: var(--bad); border-color: var(--danger-line); }
 button.tiny { font-size: 12px; padding: 3px 10px; }
 .hint { margin: 7px 0 0; font-size: 12.5px; color: var(--ink2); text-align: center; }
 
@@ -125,12 +200,12 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
 #map.draggable { cursor: grab; }
 #map.draggable:active { cursor: grabbing; }
 /* 未答区块：靠灰色描边把「拼图块」的边界显出来，否则整片糊在一起 */
-#map path.u { stroke: #b9c0c8; stroke-width: .7; fill: #edeff2; cursor: pointer; transition: fill .18s; vector-effect: non-scaling-stroke; }
-#map path.u.bg { fill: #dfe3e8; stroke: #c2c9d1; cursor: default; }
+#map path.u { stroke: var(--map-idle-line); stroke-width: .7; fill: var(--map-idle); cursor: pointer; transition: fill .18s; vector-effect: non-scaling-stroke; }
+#map path.u.bg { fill: var(--map-zz); stroke: var(--map-zz-line); cursor: default; }
 #map path.u:hover { stroke: var(--accent); stroke-width: 1.5; }
-#map path.u.done { fill: var(--ok); stroke: #fff; }
-#map path.u.wrongmark { fill: #f3a6a6; stroke: #fff; }
-#map path.u.flash { fill: #37b24d; }
+#map path.u.done { fill: var(--ok); stroke: var(--region-stroke); }
+#map path.u.wrongmark { fill: var(--wrong); stroke: var(--region-stroke); }
+#map path.u.flash { fill: var(--flash); }
 
 .zoomctl {
   position: absolute;
@@ -139,7 +214,7 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   display: flex;
   align-items: center;
   gap: 4px;
-  background: rgba(255,255,255,.92);
+  background: var(--chip);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 3px 6px;
@@ -156,7 +231,7 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   margin: 0;
   font-size: 11.5px;
   color: var(--ink2);
-  background: rgba(255,255,255,.85);
+  background: var(--chip);
   border-radius: 6px;
   padding: 2px 8px;
   pointer-events: none;
@@ -167,7 +242,7 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   pointer-events: none;
   text-anchor: middle;
   paint-order: stroke;
-  stroke: rgba(0,0,0,.28);
+  stroke: var(--label-line);
   stroke-width: 2px;
   stroke-linejoin: round;
 }
@@ -176,8 +251,8 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   position: absolute;
   left: 12px;
   bottom: 12px;
-  background: rgba(28,33,38,.9);
-  color: #fff;
+  background: var(--tip-bg);
+  color: var(--tip-ink);
   padding: 6px 12px;
   border-radius: 7px;
   font-size: 13px;
@@ -188,7 +263,7 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
 .mask {
   position: absolute;
   inset: 0;
-  background: rgba(246,247,249,.93);
+  background: var(--overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -200,24 +275,24 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   width: 100%;
   max-height: 100%;
   overflow: auto;
-  background: #fff;
+  background: var(--card);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 22px 24px;
-  box-shadow: 0 12px 40px rgba(0,0,0,.10);
+  box-shadow: var(--shadow);
 }
 .maskCard h2 { margin: 0 0 6px; font-size: 19px; }
 .maskCard .sum { margin: 0 0 12px; color: var(--ink2); font-size: 14px; }
 .missed { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
 .missed span {
-  background: #fff5f5;
-  border: 1px solid #ffd6d6;
-  color: #c92a2a;
+  background: var(--bad-bg);
+  border: 1px solid var(--bad-line);
+  color: var(--wrong-ink);
   border-radius: 6px;
   padding: 2px 9px;
   font-size: 13px;
 }
-.missed .none { background: #f2fbf4; border-color: #b2f2bb; color: var(--ok); }
+.missed .none { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok); }
 .maskBtns { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- 侧栏 ---------- */
@@ -241,7 +316,7 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   color: var(--ink2);
   background: transparent;
 }
-.tabs button.on { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); background: #f7fbff; }
+.tabs button.on { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); background: var(--tab-bg); }
 .panel { display: none; flex: 1; overflow: auto; padding: 12px 14px; }
 .panel.on { display: block; }
 .panelHead {
@@ -263,21 +338,21 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   cursor: pointer;
   font-size: 13.5px;
 }
-.stageList li:hover { background: #f1f3f5; }
-.stageList li.cur { background: #e7f1fb; color: var(--accent); }
+.stageList li:hover { background: var(--hover); }
+.stageList li.cur { background: var(--accent-bg); color: var(--accent); }
 .stageList .prog { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .stageList .tick { color: var(--ok); font-weight: 600; }
 
 .tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.tbl th, .tbl td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #f0f2f4; }
-.tbl th { color: var(--ink2); font-weight: 500; position: sticky; top: 0; background: #fff; }
+.tbl th, .tbl td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--tbl-line); }
+.tbl th { color: var(--ink2); font-weight: 500; position: sticky; top: 0; background: var(--th-bg); }
 .tbl td.num { font-variant-numeric: tabular-nums; color: var(--ink2); }
 .tableWrap { max-height: 46vh; overflow: auto; }
 
 .row { display: flex; gap: 8px; margin: 9px 0; flex-wrap: wrap; }
 .kv { font-size: 13px; color: var(--ink2); display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin-bottom: 6px; }
 .kv b { color: var(--ink); font-weight: 600; }
-.opt { display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 13.5px; border-bottom: 1px dashed #f0f2f4; }
+.opt { display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 13.5px; border-bottom: 1px dashed var(--tbl-line); }
 .opt select { margin-left: auto; }
 .note { font-size: 12px; color: var(--ink2); margin: 10px 0 0; }
 
@@ -287,8 +362,8 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   left: 50%;
   bottom: 26px;
   transform: translateX(-50%);
-  background: rgba(28,33,38,.94);
-  color: #fff;
+  background: var(--tip-bg);
+  color: var(--tip-ink);
   padding: 9px 18px;
   border-radius: 9px;
   font-size: 13.5px;

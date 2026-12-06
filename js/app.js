@@ -45,7 +45,7 @@
   function blank() {
     return {
       version: 1,
-      settings: { prefix: true, clickFill: false, labels: false, master: 2, secPerCity: 20 },
+      settings: { prefix: true, clickFill: false, labels: true, master: 2, secPerCity: 20, theme: 'auto' },
       wrong: {},   // adcode -> {w 累计错次, s 连续答对, t 最近答错时间}
       best: {},    // stageKey -> {ok, total, sec, at, cleared}
       history: []
@@ -75,13 +75,22 @@
 
   var store = loadStore();
   var saveTimer = null;
+  function writeNow() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
+    catch (e) { console.warn('本机记录写入失败', e); }
+  }
+
   function save() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
-      catch (e) { toast('本机记录保存失败：' + e.message); }
-    }, 120);
+    saveTimer = setTimeout(writeNow, 120);
   }
+
+  // 防抖窗口内关页面会丢掉刚结算的错题库，所以关页/切后台时立刻同步写一次
+  function flush() { clearTimeout(saveTimer); writeNow(); }
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flush();
+  });
 
   /* ---------------- 投影：Albers 等积圆锥，中国常用口径 ---------------- */
 
@@ -179,7 +188,6 @@
 
     vp = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     vp.setAttribute('class', 'vp');
-    var labels = [];
     view.bgCodes.concat(view.fgCodes).forEach(function (c) {
       var u = byCode[c]; if (!u) return;
       var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -191,12 +199,26 @@
       p.addEventListener('mouseleave', onLeave);
       p.addEventListener('click', onClickRegion);
       vp.appendChild(p);
-      if (store.settings.labels && R.ok.has(c)) labels.push(u);
     });
     svg.appendChild(vp);
 
-    labels.forEach(addLabel);
     applyZoom();
+  }
+
+  // 区块在屏幕上太窄就跳过地名，否则全国关会糊成一团；放大后会自动补上
+  function labelFits(u) {
+    return (u.box[2] - u.box[0]) * tr.s * zoom.k >= 34;
+  }
+
+  function refreshLabels() {
+    if (!vp || !tr) return;
+    [].forEach.call(vp.querySelectorAll('text.lbl'), function (t) { t.remove(); });
+    if (!store.settings.labels) return;
+    view.fgCodes.forEach(function (c) {
+      if (!R.ok.has(c)) return;
+      var u = byCode[c];
+      if (u && labelFits(u)) addLabel(u);
+    });
   }
 
   /* ---------------- 缩放与平移 ---------------- */
@@ -213,6 +235,7 @@
     }
     $('zoomLbl').textContent = zoom.k.toFixed(1) + '×';
     $('map').classList.toggle('draggable', zoom.k > 1);
+    refreshLabels();
   }
 
   function setZoom(k2, px, py) {
@@ -433,7 +456,7 @@
     $('input').value = '';
     var p = svg.querySelector('path[data-code="' + u.adcode + '"]');
     if (p) { p.classList.add('flash'); setTimeout(function () { p.classList.remove('flash'); p.classList.add('done'); }, 260); }
-    if (store.settings.labels) addLabel(u);
+    if (store.settings.labels) refreshLabels();
     syncHud(); syncButtons();
     hint('✓ ' + u.name + '　（' + u.provName + '）');
     if (left() === 0) finish('本关全部写出');
@@ -721,6 +744,38 @@
   }
   function hint(msg) { $('hint').textContent = msg; }
 
+  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function resolvedTheme() {
+    var t = store.settings.theme || 'auto';
+    if (t !== 'auto') return t;
+    return (mq && mq.matches) ? 'dark' : 'light';
+  }
+
+  var THEME_LABEL = { auto: '跟随系统', light: '白天', dark: '黑夜' };
+
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', resolvedTheme());
+    var t = store.settings.theme || 'auto';
+    $('btnTheme').textContent = THEME_LABEL[t];
+    $('btnTheme').title = '主题：' + THEME_LABEL[t] + '，点击循环切换';
+    var sel2 = $('optTheme');
+    if (sel2) sel2.value = t;
+  }
+
+  function setTheme(t) {
+    store.settings.theme = t;
+    save();
+    applyTheme();
+  }
+
+  function cycleTheme() {
+    var order = ['auto', 'light', 'dark'];
+    var next = order[(order.indexOf(store.settings.theme || 'auto') + 1) % order.length];
+    setTheme(next);
+    toast('主题：' + THEME_LABEL[next]);
+  }
+
   function applySettings() {
     $('optPrefix').checked = store.settings.prefix;
     $('optClick').checked = store.settings.clickFill;
@@ -733,6 +788,7 @@
       $('optSec').appendChild(o);
     }
     $('optSec').value = String(sec);
+    applyTheme();
   }
 
   function bind() {
@@ -807,6 +863,14 @@
     $('btnExportCsv').addEventListener('click', exportCsv);
     $('btnImportMerge').addEventListener('click', function () { pickFile('merge'); });
     $('btnImportOverwrite').addEventListener('click', function () { pickFile('overwrite'); });
+
+    $('btnTheme').addEventListener('click', cycleTheme);
+    $('optTheme').addEventListener('change', function () { setTheme(this.value); });
+    if (mq) {
+      var onSys = function () { if ((store.settings.theme || 'auto') === 'auto') applyTheme(); };
+      if (mq.addEventListener) mq.addEventListener('change', onSys);
+      else if (mq.addListener) mq.addListener(onSys);
+    }
 
     $('optPrefix').addEventListener('change', function () { store.settings.prefix = this.checked; save(); });
     $('optClick').addEventListener('change', function () { store.settings.clickFill = this.checked; save(); });

@@ -14,6 +14,7 @@
     <p class="sub" id="metaLine">—</p>
   </div>
   <div class="topctl">
+    <button id="btnTheme" class="ghost">跟随系统</button>
     <label class="sel">关卡
       <select id="stageSel"></select>
     </label>
@@ -119,6 +120,13 @@
       <label class="opt"><input type="checkbox" id="optPrefix"> 允许前缀命中（打「石家」即算石家庄）</label>
       <label class="opt"><input type="checkbox" id="optClick"> 点击区块直接判对填色（作答中不会显示地名）</label>
       <label class="opt"><input type="checkbox" id="optLabels"> 已答区块显示名称</label>
+      <label class="opt">外观主题
+        <select id="optTheme">
+          <option value="auto">跟随系统</option>
+          <option value="light">白天</option>
+          <option value="dark">黑夜</option>
+        </select>
+      </label>
       <label class="opt">每城限时
         <select id="optSec">
           <option value="0">不限时</option>
