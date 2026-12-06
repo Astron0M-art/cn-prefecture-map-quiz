@@ -21,6 +21,13 @@ const PROVINCES = [
 // 4 个直辖市，整体各算一个地级单位
 const ZXS = ['110000', '120000', '310000', '500000'];
 
+// 台湾省与两个特别行政区。中国地图必须完整画出，缺任一处都算错误产物。
+// DataV 没有台湾的地级下钻（710000_full 为 404），所以按省级轮廓整块入库。
+const TGB = ['710000', '810000', '820000'];
+
+// 南海九段线，藏在 100000_full.json 里，adcode 为 100000_JD
+const NINE_DASH = '100000_JD';
+
 const PRECISION = 4;
 
 const ETHNIC = [
@@ -117,6 +124,10 @@ function buildAliases(name) {
     out.add(name.slice(0, -2));
   } else if (name.endsWith('林区')) {
     out.add(name.slice(0, -2));
+  } else if (name.endsWith('特别行政区')) {
+    out.add(name.slice(0, -5));
+  } else if (name.endsWith('省')) {
+    out.add(name.slice(0, -1));
   } else if (name.endsWith('盟') || name.endsWith('市') || name.endsWith('县')) {
     out.add(name.slice(0, -1));
   }
@@ -169,6 +180,26 @@ async function main() {
   }
   // 直辖市不单独立关（不像广东、广西那样占一个选项），但全国关卡里照常可答
 
+  for (const code of TGB) {
+    const fc = await load(code, false);
+    const f = fc.features[0];
+    const pname = await provinceName(code);
+    units.push({
+      adcode: Number(code),
+      name: f.properties.name,
+      prov: Number(code),
+      provName: pname.short,
+      aliases: buildAliases(f.properties.name),
+      geom: toMultiPolygon(f.geometry),
+    });
+  }
+
+  // 九段线：不是行政区，单独存一份几何，渲染时永远画在南海，不参与答题也不参与视野裁剪
+  const nat = await load('100000', true);
+  const jd = nat.features.find(x => String(x.properties.adcode) === NINE_DASH);
+  if (!jd) throw new Error('九段线要素缺失，产物不完整，拒绝生成');
+  const nineDash = toMultiPolygon(jd.geometry);
+
   // 别名冲突体检：只在可答题的单位之间比，抢答案才会出问题
   const byAlias = new Map();
   for (const u of units) {
@@ -187,14 +218,23 @@ async function main() {
       source: '阿里云 DataV.GeoAtlas areas_v3/bound',
       precision: PRECISION,
       unitCount: units.length,
-      scope: '31 个省级单位的地级行政区，不含港澳台；直辖市不单独立关但全国关卡可答',
+      scope: '全国 34 个省级单位完整覆盖，含台湾省、香港、澳门与南海九段线',
     },
     stages: stages.map(s => ({
       adcode: s.adcode, name: s.name, short: s.short,
       count: s.units.length, units: s.units,
     })),
     units,
+    nineDash,
   };
+
+  // 完整性闸门：必须在落盘之前，否则等于先写出一张缺角的地图再报错
+  const must = [
+    ['710000', '台湾省'], ['810000', '香港特别行政区'], ['820000', '澳门特别行政区'],
+  ];
+  const missing = must.filter(([c]) => !units.some(u => u.adcode === Number(c)));
+  if (missing.length) throw new Error('领土要素缺失：' + missing.map(m => m[1]).join('、') + '，不生成产物');
+  if (!data.nineDash || !data.nineDash.length) throw new Error('九段线缺失，不生成产物');
 
   const banner = '/* 由 tools/build-data.mjs 自动生成，勿手改。数据源：阿里云 DataV.GeoAtlas */\n';
   const js = banner + 'window.CN_DATA = ' + JSON.stringify(data) + ';\n';
@@ -203,7 +243,10 @@ async function main() {
   console.log('省级关卡数：', stages.length);
   console.log('可答题单位：', data.meta.unitCount);
   console.log('其中直辖市：', units.filter(u => u.provName === '直辖市').length);
-  console.log('几何要素合计：', units.length);
+  console.log('领土完整性：台湾省 ' + units.filter(u => u.adcode === 710000).length +
+    ' / 香港 ' + units.filter(u => u.adcode === 810000).length +
+    ' / 澳门 ' + units.filter(u => u.adcode === 820000).length +
+    ' / 九段线 ' + data.nineDash.length + ' 段');
   console.log('其中「市」：', units.filter(u => u.name.endsWith('市')).length);
   console.log('自治州/盟/地区/林区/县：', units.filter(u => !u.name.endsWith('市')).length);
   console.log('产物体积：', (fs.statSync(path.join(ROOT, 'js', 'data.js')).size / 1048576).toFixed(2), 'MB');
@@ -221,6 +264,7 @@ const PROV_NAMES = {
   '530000': '云南省', '540000': '西藏自治区', '610000': '陕西省', '620000': '甘肃省',
   '630000': '青海省', '640000': '宁夏回族自治区', '650000': '新疆维吾尔自治区',
   '110000': '北京市', '120000': '天津市', '310000': '上海市', '500000': '重庆市',
+  '710000': '台湾省', '810000': '香港特别行政区', '820000': '澳门特别行政区',
 };
 async function provinceName(code) {
   const full = PROV_NAMES[code];

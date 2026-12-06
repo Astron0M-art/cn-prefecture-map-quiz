@@ -129,8 +129,36 @@
     }
   });
 
-  function fitBox(codes) {
+  // 南海九段线单独投影一份，画在图上但不参与答题
+  var JD_BOX = null;
+  var JD_PRJ = (DATA.nineDash || []).map(function (poly) {
+    return poly.map(function (ring) {
+      return ring.map(function (pt) {
+        var rho = Math.sqrt(C0 - 2 * n0 * Math.sin(pt[1] * RAD)) / n0;
+        var th = (pt[0] - 105) * RAD * n0;
+        return [rho * Math.sin(th), rho0 - rho * Math.cos(th)];
+      });
+    });
+  });
+  if (JD_PRJ.length) {
+    JD_BOX = [Infinity, Infinity, -Infinity, -Infinity];
+    JD_PRJ.forEach(function (poly) {
+      poly.forEach(function (ring) {
+        ring.forEach(function (p) {
+          if (p[0] < JD_BOX[0]) JD_BOX[0] = p[0];
+          if (p[0] > JD_BOX[2]) JD_BOX[2] = p[0];
+          if (p[1] < JD_BOX[1]) JD_BOX[1] = p[1];
+          if (p[1] > JD_BOX[3]) JD_BOX[3] = p[1];
+        });
+      });
+    });
+  }
+
+  function fitBox(codes, extra) {
     var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    if (extra) {
+      x0 = extra[0]; y0 = extra[1]; x1 = extra[2]; y1 = extra[3];
+    }
     codes.forEach(function (c) {
       var u = byCode[c]; if (!u) return;
       if (u.box[0] < x0) x0 = u.box[0];
@@ -169,7 +197,11 @@
     var H = svg.clientHeight || svg.parentNode.clientHeight;
     if (!W || !H) return;
 
-    var box = fitBox(view.fgCodes.length ? view.fgCodes.concat(view.bgCodes) : view.bgCodes);
+    var allCodes = view.fgCodes.concat(view.bgCodes);
+    // 视野里有三沙市就意味着要画南海，九段线一并纳入裁剪范围，不能被裁掉
+    var hasNanhai = !!JD_BOX && allCodes.indexOf(460300) >= 0;
+    var box = fitBox(hasNanhai ? allCodes : (view.fgCodes.length ? allCodes : view.bgCodes),
+                     hasNanhai ? JD_BOX : null);
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     svg.innerHTML = '';
     zoom = { k: 1, tx: 0, ty: 0 };
@@ -198,6 +230,14 @@
       vp.appendChild(p);
     });
     svg.appendChild(vp);
+
+    if (hasNanhai) {
+      var jd = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      jd.setAttribute('class', 'jd');
+      jd.setAttribute('d', pathOf({ prj: JD_PRJ }));
+      jd.setAttribute('pointer-events', 'none');
+      vp.appendChild(jd);
+    }
 
     applyZoom();
   }
@@ -934,7 +974,7 @@
   function boot() {
     var m = DATA.meta;
     var line = $('metaLine');
-    line.textContent = m.unitCount + ' 个地级行政区 · 不含港澳台 · 数据 ' + m.generatedAt;
+    line.textContent = m.unitCount + ' 个地级行政区 · 含台湾省与港澳 · 数据 ' + m.generatedAt;
     line.title = m.scope + ' · 边界数据源：' + m.source;
     applySettings();
     bind();

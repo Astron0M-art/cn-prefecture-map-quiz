@@ -249,6 +249,8 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
 #map path.u.done { fill: var(--ok); stroke: var(--region-stroke); }
 #map path.u.wrongmark { fill: var(--wrong); stroke: var(--region-stroke); }
 #map path.u.flash { fill: var(--flash); }
+/* 南海九段线：细实线段，不参与交互，但必须始终可见 */
+#map path.jd { fill: var(--map-idle-line); stroke: none; }
 
 .zoomctl {
   position: absolute;
