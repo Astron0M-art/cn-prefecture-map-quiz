@@ -417,10 +417,13 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12.5px;
   color: var(--ink2);
   margin-bottom: 10px;
 }
+.panelHead > span:first-child { min-width: 0; }
+.headbtns { display: flex; gap: 6px; flex: 0 0 auto; }
 .stageList { list-style: none; margin: 0; padding: 0; }
 .stageList li {
   display: flex;
@@ -441,7 +444,54 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
 .tbl th, .tbl td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--tbl-line); }
 .tbl th { color: var(--ink2); font-weight: 500; position: sticky; top: 0; background: var(--th-bg); }
 .tbl td.num { font-variant-numeric: tabular-nums; color: var(--ink2); }
+.tbl tr.grp td {
+  background: var(--hover);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+}
+.tbl tr.grp + tr.grp td { top: 0; }
+.tbl td.city { padding-left: 18px; }
+.tbl .gc { color: var(--ink2); font-weight: 400; font-size: 11.5px; }
 .tableWrap { max-height: 46vh; overflow: auto; }
+
+/* 错题库两个视图的切换条 */
+.segbar {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 9px;
+  padding: 2px;
+  background: var(--seg-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.segbar button {
+  flex: 1;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink2);
+  font-size: 12.5px;
+}
+.segbar button.on { background: var(--seg-on-bg); color: var(--seg-on-ink); box-shadow: 0 1px 3px rgba(0,0,0,.16); }
+.badge {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.badge.never { background: var(--bad-bg); border: 1px solid var(--bad-line); color: var(--wrong-ink); }
+.badge.repeat { background: var(--accent-bg); border: 1px solid var(--accent); color: var(--accent); }
+.badge.queue { background: var(--bad-bg); border: 1px solid var(--bad-line); color: var(--bad); }
+.badge.out { background: var(--hover); border: 1px solid var(--line); color: var(--ink2); }
+.tbl td.miss-list { color: var(--wrong-ink); line-height: 1.45; }
+.tbl td.empty { text-align: center; color: var(--ink2); padding: 16px 0; }
 
 .row { display: flex; gap: 8px; margin: 9px 0; flex-wrap: wrap; }
 .kv { font-size: 13px; color: var(--ink2); display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin-bottom: 6px; }

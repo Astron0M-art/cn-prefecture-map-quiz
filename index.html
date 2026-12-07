@@ -99,11 +99,18 @@
     <section class="panel" data-panel="wrong">
       <div class="panelHead">
         <span id="wrongStat">—</span>
-        <button id="btnPracticeWrong" class="tiny">只练错题库</button>
+        <span class="headbtns">
+          <button id="btnPracticeWrong" class="tiny">只练待练</button>
+          <button id="btnPracticeStuck" class="tiny">只练顽固</button>
+        </span>
+      </div>
+      <div class="segbar" id="wrongSegBar">
+        <button type="button" data-wv="stage" class="on">按关卡</button>
+        <button type="button" data-wv="city">逐城累计</button>
       </div>
       <div class="tableWrap">
         <table class="tbl" id="wrongTable">
-          <thead><tr><th>城市</th><th>所属</th><th>错次</th><th>连对</th><th>最近</th></tr></thead>
+          <thead><tr><th>关卡</th><th>答出</th><th>遗忘</th><th>场次</th><th>最近</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -124,7 +131,7 @@
       <input type="file" id="filePick" accept=".json,application/json" hidden>
       <p class="note">合并＝错次相加、连对取较大，不会丢数据；覆盖＝完全用文件里的状态替换本机。</p>
       <div class="row">
-        <button id="btnClearWrong" class="danger">清空错题库</button>
+        <button id="btnClearWrong" class="danger">清空待练队列</button>
         <button id="btnResetAll" class="danger">重置全部记录</button>
       </div>
     </section>
@@ -150,15 +157,15 @@
           <option value="45">45 秒</option>
         </select>
       </label>
-      <label class="opt">练对销号门槛
+      <label class="opt">练对出队门槛
         <select id="optMaster">
-          <option value="1">连对 1 次即移出</option>
-          <option value="2">连对 2 次移出</option>
-          <option value="3">连对 3 次移出</option>
-          <option value="99999">不自动移出</option>
+          <option value="1">连对 1 次即出队</option>
+          <option value="2">连对 2 次出队</option>
+          <option value="3">连对 3 次出队</option>
+          <option value="99999">不出队</option>
         </select>
       </label>
-      <p class="note">本关时限 = 城市数 × 每城限时。时间到或点「放弃」，没写出来的城市自动进错题库；结束后才能点击区块查看地名。</p>
+      <p class="note">本关时限 = 城市数 × 每城限时。时间到或点「放弃」，没写出来的城市进待练队列。连对满门槛只是暂时出队，累计答对/答错次数不会删除。</p>
     </section>
   </aside>
 </main>

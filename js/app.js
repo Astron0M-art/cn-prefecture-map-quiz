@@ -36,17 +36,59 @@
   var NATIONAL = { key: 'all', label: '全国', full: '全国 ' + units.length + ' 个地级行政区（含 4 直辖市）', codes: units.map(function (u) { return u.adcode; }) };
   var WRONG = { key: 'wrong', label: '错题库', full: '只练没写出来的城市', codes: [] };
   var ALL_SELECTS = [WRONG, NATIONAL].concat(STAGES);
+  // key 和中文关卡名都能反查到代码表：v1 存档的 history 只有中文名
+  var STAGE_CODES = {};
+  ALL_SELECTS.forEach(function (s) { if (s.key !== 'wrong') STAGE_CODES[s.label] = s.codes; });
+  ALL_SELECTS.forEach(function (s) { if (s.key !== 'wrong') STAGE_CODES[s.key] = s.codes; });
+  var STAGE_LABEL2KEY = {};
+  ALL_SELECTS.forEach(function (s) { if (s.key !== 'wrong') STAGE_LABEL2KEY[s.label] = s.key; });
 
   /* ---------------- 存储 ---------------- */
 
   function blank() {
     return {
-      version: 1,
+      version: 2,
       settings: { prefix: true, clickFill: false, labels: true, master: 2, secPerCity: 20, theme: 'auto', pinRail: false },
-      wrong: {},   // adcode -> {w 累计错次, s 连续答对, t 最近答错时间}
+      // adcode -> {hit 答对次数, miss 答错次数, rs 当前连对, ws 当前连错, peak 历史最长连错, tw/tr 最近答错/答对}
+      // 只增不删：练熟只是暂时离开待练队列，证据留在本机。
+      rec: {},
       best: {},    // stageKey -> {ok, total, sec, at, cleared}
       history: []
     };
+  }
+
+  // v1 的 wrong 表只记「累计错次 + 连对」，没有逐城答对记录。
+  // 但 v1 的 history 每场都存了 missed 列表，一场里没进 missed 又确实在该关卡里的城市就是答对了，
+  // 所以答对次数可以从 history 逐城回填，不需要用户重练一遍。
+  function migrateWrong(obj) {
+    var rec = {};
+    function touch(c) {
+      if (!byCode[c]) return null;
+      return rec[c] || (rec[c] = { hit: 0, miss: 0, rs: 0, ws: 0, peak: 0, tw: 0, tr: 0, migrated: 1 });
+    }
+    Object.keys(obj.wrong || {}).forEach(function (c) {
+      var w = obj.wrong[c] || {}, r = touch(c);
+      if (!r) return;
+      r.miss = w.w || 0; r.hit = w.s || 0; r.rs = w.s || 0; r.tw = w.t || 0;
+    });
+    var sel = (obj.settings && obj.settings.master) || 2;
+    (obj.history || []).forEach(function (h) {
+      if (!h) return;
+      // v1 存档只有中文关卡名，靠 label 反查代码表
+      var codes = STAGE_CODES[h.key] || STAGE_CODES[h.stage];
+      if (!codes) return;
+      var missed = {};
+      (h.missed || []).forEach(function (c) { missed[c] = 1; });
+      codes.forEach(function (c) {
+        var r = touch(c);
+        if (!r) return;
+        if (missed[c]) { r.miss++; r.ws++; r.rs = 0; if (r.ws > r.peak) r.peak = r.ws; }
+        else { r.hit++; r.rs++; r.ws = 0; }
+      });
+    });
+    // 迁移完按当前门槛判一次出队状态
+    Object.keys(rec).forEach(function (c) { if (rec[c].rs >= sel) rec[c].ws = 0; });
+    return rec;
   }
 
   function loadStore() {
@@ -55,14 +97,16 @@
       if (!raw) return blank();
       var obj = JSON.parse(raw);
       var base = blank();
-      if (obj && obj.version === 1) {
-        base.settings = Object.assign(base.settings, obj.settings || {});
-        base.wrong = obj.wrong || {};
-        base.best = obj.best || {};
-        base.history = obj.history || [];
+      if (obj && obj.version === 2 && obj.rec) {
+        base.rec = obj.rec;
+      } else if (obj && obj.version === 1) {
+        base.rec = migrateWrong(obj);
       }
+      if (obj && obj.settings) base.settings = Object.assign(base.settings, obj.settings);
+      if (obj && obj.best) base.best = obj.best;
+      if (obj && obj.history) base.history = obj.history;
       // 数据版本变了可能删过城市，清掉不认识的代码
-      Object.keys(base.wrong).forEach(function (c) { if (!byCode[c]) delete base.wrong[c]; });
+      Object.keys(base.rec).forEach(function (c) { if (!byCode[c]) delete base.rec[c]; });
       return base;
     } catch (e) {
       console.warn('本机记录读不出来，按新记录开始：', e);
@@ -379,7 +423,7 @@
 
   function resolveCodes(stage) {
     if (stage.key === 'wrong') {
-      return Object.keys(store.wrong).map(Number).filter(function (c) { return byCode[c]; })
+      return (wrongScope === 'stuck' ? stuckCodes() : recQueue())
         .sort(function (a, b) { return byCode[a].prov - byCode[b].prov; });
     }
     return stage.codes.slice();
@@ -562,18 +606,17 @@
     stopClock();
     var missedCodes = R.codes.filter(function (c) { return !R.ok.has(c); });
 
-    // 答对 → 若在错题库则累计连对，够了就销号
-    R.ok.forEach(function (c) {
-      var w = store.wrong[c];
-      if (!w) return;
-      w.s = (w.s || 0) + 1;
-      if (w.s >= (store.settings.master || 2)) delete store.wrong[c];
-    });
-    // 没写出来 → 进错题库，连对清零
-    missedCodes.forEach(function (c) {
-      var w = store.wrong[c] || { w: 0, s: 0 };
-      w.w = (w.w || 0) + 1; w.s = 0; w.t = Date.now();
-      store.wrong[c] = w;
+    // 逐城累计：只增不删。答对不会抹掉历史错次，所以「一直没写出来的城市」永远查得到。
+    var now = Date.now();
+    R.codes.forEach(function (c) {
+      var r = store.rec[c] || { hit: 0, miss: 0, rs: 0, ws: 0, peak: 0, tw: 0, tr: 0 };
+      if (R.ok.has(c)) {
+        r.hit++; r.rs++; r.ws = 0; r.tr = now;
+      } else {
+        r.miss++; r.ws++; r.rs = 0; r.tw = now;
+        if (r.ws > (r.peak || 0)) r.peak = r.ws;
+      }
+      store.rec[c] = r;
     });
 
     var key = R.stageKey;
@@ -587,8 +630,8 @@
     };
 
     store.history.push({
-      at: Date.now(), stage: view.stage.label, total: R.codes.length,
-      ok: R.ok.size, sec: Math.round(sec / 1000), missed: missedCodes
+      at: Date.now(), stage: view.stage.label, key: R.stageKey,
+      total: R.codes.length, ok: R.ok.size, sec: Math.round(sec / 1000), missed: missedCodes
     });
     if (store.history.length > 200) store.history = store.history.slice(-200);
 
@@ -651,29 +694,151 @@
     $('stagesStat').textContent = '已通关 ' + clearedAll + ' / ' + (ALL_SELECTS.length - 1) + ' 组';
   }
 
+  /* ---------------- 错题库（两层：永久记录 + 派生视图） ---------------- */
+
+  function masterN() { return store.settings.master || 2; }
+
+  function recOf(c) { return store.rec[c] || null; }
+
+  // 待练队列：最近一次没写出来，且还没连对满门槛。答对不再删记录，只是暂时出队。
+  function recQueue() {
+    return Object.keys(store.rec).map(Number).filter(function (c) {
+      var r = store.rec[c];
+      return r && byCode[c] && r.ws > 0 && r.rs < masterN();
+    });
+  }
+
+  // 「我一直没答出来的城市」：扫全部永久记录，不看队列。
+  // 出队、清空待练、甚至换了关卡组合都不会让它消失——这正是它和「待练」的区别。
+  function stuckCodes() {
+    return Object.keys(store.rec).map(Number).filter(function (c) {
+      var r = store.rec[c];
+      return r && byCode[c] && (r.hit === 0 || (r.peak || 0) >= 3);
+    });
+  }
+
+  function stageLabelOf(key) {
+    for (var i = 0; i < ALL_SELECTS.length; i++) if (ALL_SELECTS[i].key === key) return ALL_SELECTS[i].label;
+    return key === 'wrong' ? '错题库' : (key || '—');
+  }
+
+  // 逐城视图：按关卡归并（陕西·地级 / 台湾·地级 …），挂该省所有有记录的城市
+  function wrongGroups() {
+    var q = {}, g = {};
+    recQueue().forEach(function (c) { q[c] = 1; });
+    Object.keys(store.rec).map(Number).forEach(function (c) {
+      if (!byCode[c] || !store.rec[c]) return;
+      var p = byCode[c].provName;
+      (g[p] = g[p] || []).push(c);
+    });
+    return Object.keys(g).map(function (p) {
+      var list = g[p].sort(function (a, b) {
+        var ra = recOf(a), rb = recOf(b);
+        return (!!rb.ws - !!ra.ws) || (rb.peak - ra.peak) || (rb.miss - ra.miss) ||
+          byCode[a].name.localeCompare(byCode[b].name, 'zh');
+      });
+      return {
+        prov: p, codes: list, qset: q,
+        sum: list.reduce(function (s, c) { return s + recOf(c).miss; }, 0),
+        never: list.filter(function (c) { return recOf(c).hit === 0; }).length,
+        queue: list.filter(function (c) { return q[c]; }).length
+      };
+    }).sort(function (a, b) {
+      return (b.never - a.never) || (b.sum - a.sum) || b.codes.length - a.codes.length || a.prov.localeCompare(b.prov, 'zh');
+    });
+  }
+
+  // 视图二：按关卡看历次测验成绩。同一关卡多次开算，答出取最好一次，遗忘取最近一次。
+  function stageRows() {
+    var g = {};
+    store.history.forEach(function (h) {
+      // 旧存档只有中文关卡名，新记录有 key，必须先归成同一个主键，否则同一关会拆成两行
+      var key = (h.key && STAGE_CODES[h.key]) ? h.key : STAGE_LABEL2KEY[h.stage];
+      if (!key) return;
+      var k = key + '§' + (h.level || 'city');
+      var it = g[k] || (g[k] = { label: stageLabelOf(key), level: h.level || 'city', best: 0, total: h.total,
+        lastOk: 0, lastMissed: h.missed || [], lastAt: 0, lastSec: 0, runs: 0 });
+      it.runs++;
+      it.total = Math.max(it.total, h.total || 0);
+      if ((h.ok || 0) > it.best) it.best = h.ok || 0;
+      // 「答出」跟「遗忘」必须出自同一场，否则 7/10 配 7 个遗忘会自相矛盾
+      if (h.at >= it.lastAt) { it.lastAt = h.at; it.lastOk = h.ok || 0; it.lastMissed = h.missed || []; it.lastSec = h.sec || 0; }
+    });
+    return Object.keys(g).map(function (k) { return g[k]; }).sort(function (a, b) {
+      var ma = a.lastMissed.length, mb = b.lastMissed.length;
+      return (mb - ma) || (a.lastOk / a.total - b.lastOk / b.total) || b.lastAt - a.lastAt;
+    });
+  }
+
+  var wrongView = 'stage';
+  // 「只练错题库」打哪一批：待练队列，或无视出队状态的顽固名单
+  var wrongScope = 'queue';
+
+  // 徽标互斥，按信息量排序：从未答出 > 历史峰值连错 > 待练 > 已出队
+  function wrongCityRow(c, queued) {
+    var u = byCode[c], r = recOf(c), tag;
+    if (r.hit === 0) tag = '<span class="badge never">从未答出</span>';
+    else if ((r.peak || 0) >= 3) tag = '<span class="badge repeat">峰值连错' + r.peak + '</span>';
+    else if (queued) tag = '<span class="badge queue">待练</span>';
+    else tag = '<span class="badge out">已出队</span>';
+    return '<tr><td class="city">' + u.name + ' ' + tag + '</td>' +
+      '<td class="num">' + r.hit + '</td><td class="num">' + r.miss + '</td>' +
+      '<td class="num">' + (r.rs || 0) + '</td>' +
+      '<td class="num">' + (r.tw ? new Date(r.tw).toLocaleDateString('zh-CN') : '—') + '</td></tr>';
+  }
+
   function renderWrongTable() {
     var tb = $('wrongTable').querySelector('tbody');
     tb.innerHTML = '';
-    var codes = Object.keys(store.wrong).map(Number).filter(function (c) { return byCode[c]; });
-    codes.sort(function (a, b) {
-      var wa = store.wrong[a], wb = store.wrong[b];
-      return (wb.w || 0) - (wa.w || 0) || (wa.s || 0) - (wb.s || 0) || byCode[a].name.localeCompare(byCode[b].name, 'zh');
+    var queue = recQueue();
+    var stuck = stuckCodes();
+    var thead = $('wrongTable').querySelector('thead tr');
+    var sb = $('wrongSegBar');
+    Array.prototype.forEach.call(sb.querySelectorAll('button'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-wv') === wrongView);
     });
-    codes.forEach(function (c) {
-      var u = byCode[c], w = store.wrong[c];
-      var tr2 = document.createElement('tr');
-      tr2.innerHTML = '<td>' + u.name + '</td><td>' + u.provName + '</td>' +
-        '<td class="num">' + (w.w || 0) + '</td><td class="num">' + (w.s || 0) + '</td>' +
-        '<td class="num">' + (w.t ? new Date(w.t).toLocaleDateString('zh-CN') : '—') + '</td>';
-      tb.appendChild(tr2);
-    });
-    $('wrongStat').textContent = '错题库 ' + codes.length + ' 个（连对满 ' + store.settings.master + ' 次自动移出）';
-    $('wrongNote').textContent = codes.length
-      ? '点上方「只练错题库」直接清这批；表里的「连对」是最近连续写出的次数。'
-      : '现在没有需要重点补的城市。';
-    WRONG.codes = codes;
+
+    if (wrongView === 'city') {
+      thead.innerHTML = '<th>城市</th><th>答对</th><th>答错</th><th>连对</th><th>最近答错</th>';
+      wrongGroups().forEach(function (grp) {
+        var hr = document.createElement('tr');
+        hr.className = 'grp';
+        hr.innerHTML = '<td colspan="5">' + grp.prov + ' · 地级　<span class="gc">有记录 ' + grp.codes.length +
+          ' · 待练 ' + grp.queue + ' · 从未答出 ' + grp.never + '</span></td>';
+        tb.appendChild(hr);
+        grp.codes.forEach(function (c) {
+          var tr2 = document.createElement('tr');
+          tr2.innerHTML = wrongCityRow(c, !!grp.qset[c]);
+          tb.appendChild(tr2);
+        });
+      });
+    } else {
+      thead.innerHTML = '<th>关卡</th><th>答出</th><th>遗忘</th><th>场次</th><th>最近</th>';
+      var rows = stageRows();
+      if (!rows.length) {
+        tb.innerHTML = '<tr><td colspan="5" class="empty">还没有测验记录，先打一关。</td></tr>';
+      }
+      rows.forEach(function (r) {
+        var tr2 = document.createElement('tr');
+        var miss = r.lastMissed.length
+          ? r.lastMissed.map(function (c) { return byCode[c] ? byCode[c].name : c; }).join('、')
+          : '无';
+        tr2.innerHTML = '<td>' + r.label + ' · 地级</td>' +
+          '<td class="num" title="历史最好 ' + r.best + '/' + r.total + '">' + r.lastOk + '/' + r.total + '</td>' +
+          '<td class="miss-list">' + miss + '</td>' +
+          '<td class="num">' + r.runs + '</td>' +
+          '<td class="num">' + new Date(r.lastAt).toLocaleDateString('zh-CN') + '</td>';
+        tb.appendChild(tr2);
+      });
+    }
+
+    $('wrongStat').textContent = '待练 ' + queue.length + ' 个 · 顽固 ' + stuck.length +
+      ' 个（连对满 ' + masterN() + ' 次出队）';
+    $('wrongNote').textContent = stuck.length
+      ? '「按关卡」看每关答出多少、遗忘了哪些；「逐城累计」看单个城市一生的对错。累计记录只增不删，出队、清空待练都不会让它消失。'
+      : '还没有顽固城市：目前每个写错过的城市都至少写对过一次，且没连错过 3 次。';
     var opt = $('stageSel').querySelector('option[value="wrong"]');
-    if (opt) opt.textContent = '错题库（' + codes.length + '）';
+    if (opt) opt.textContent = '错题库（' + queue.length + '）';
   }
 
   function renderGlobalStat() {
@@ -689,7 +854,7 @@
     Object.keys(store.best).forEach(function (k) { if (store.best[k].cleared && store.best[k].sec) bestTime += store.best[k].sec; });
     $('globalStat').innerHTML =
       '<span>已通关组</span><b>' + cleared + ' / ' + (ALL_SELECTS.length - 1) + '</b>' +
-      '<span>错题库</span><b>' + Object.keys(store.wrong).length + ' 个</b>' +
+      '<span>待练 / 顽固</span><b>' + recQueue().length + ' / ' + stuckCodes().length + ' 个</b>' +
       '<span>累计测验</span><b>' + runs + ' 场</b>' +
       '<span>最近一场</span><b>' + (last ? new Date(last.at).toLocaleString('zh-CN') + '　' + last.stage + ' ' + last.ok + '/' + last.total : '—') + '</b>' +
       '<span>通关用时合计</span><b>' + (bestTime ? fmt(bestTime) : '—') + '</b>';
@@ -738,23 +903,32 @@
 
   function exportJson() {
     download('地级市练习-存档-' + stamp() + '.json',
-      JSON.stringify({ app: 'cn-prefecture-map-quiz', version: 1, exportedAt: Date.now(), store: store }, null, 2),
+      JSON.stringify({ app: 'cn-prefecture-map-quiz', version: 2, exportedAt: Date.now(), store: store }, null, 2),
       'application/json;charset=utf-8');
     toast('已导出完整存档');
   }
 
+  function csvCell(v) {
+    var s = String(v == null ? "" : v);
+    return /[\",\n]/.test(s) ? "\"" + s.replace(/\"/g, "\"\"") + "\"" : s;
+  }
+
+  // 一行一个关卡（地级关卡即省级单位）：明细列折进该省待练城市的累计数字
   function exportCsv() {
-    var head = '城市名称,所属省级单位,累计错次,连续答对,最近答错日期,行政区划代码\n' +
-               'cityName,province,wrongTimes,streak,lastWrongDate,adcode\n';
-    var rows = Object.keys(store.wrong).map(Number).filter(function (c) { return byCode[c]; })
-      .sort(function (a, b) { return (store.wrong[b].w || 0) - (store.wrong[a].w || 0); })
-      .map(function (c) {
-        var u = byCode[c], w = store.wrong[c];
-        return [u.name, u.provName, w.w || 0, w.s || 0,
-          w.t ? new Date(w.t).toLocaleDateString('zh-CN') : '', c].join(',');
-      });
-    download('地级市错题库-' + stamp() + '.csv', '\ufeff' + head + rows.join('\n') + '\n', 'text/csv;charset=utf-8');
-    toast('已导出错题库 CSV（' + rows.length + ' 行）');
+    var head = "关卡,有记录数,待练数,从未答出数,城市明细,累计答错,最近答错日期" + String.fromCharCode(10) +
+               "stage,recordedCount,queueCount,neverHitCount,cityDetail,totalMiss,lastWrongDate" + String.fromCharCode(10);
+    var groups = wrongGroups();
+    var rows = groups.map(function (g) {
+      var detail = g.codes.map(function (c) {
+        var r = recOf(c);
+        return byCode[c].name + "（对" + r.hit + "/错" + r.miss + "/峰值连错" + (r.peak || 0) + "）";
+      }).join("、");
+      var last = Math.max.apply(null, g.codes.map(function (c) { return recOf(c).tw || 0; }));
+      return [csvCell(g.prov + " · 地级"), g.codes.length, g.queue, g.never, csvCell(detail), g.sum,
+        csvCell(last ? new Date(last).toLocaleDateString("zh-CN") : "")].join(",");
+    });
+    download("地级市错题库-" + stamp() + ".csv", "\ufeff" + head + rows.join(String.fromCharCode(10)) + String.fromCharCode(10), "text/csv;charset=utf-8");
+    toast("已导出错题库 CSV（" + rows.length + " 个关卡）");
   }
 
   function pickFile(mode) {
@@ -775,36 +949,42 @@
 
   function applyImport(payload, mode) {
     var incoming = payload && payload.store ? payload.store : payload;
-    if (!incoming || incoming.version !== 1 || typeof incoming.wrong !== 'object') {
+    var incomingRec = null;
+    if (incoming) {
+      // v2 直接用；v1 的 wrong 表按同一套字段迁移，老存档不会导入失败
+      if (incoming.version === 2 && incoming.rec) incomingRec = incoming.rec;
+      else if (incoming.version === 1 && typeof incoming.wrong === 'object') incomingRec = migrateWrong(incoming);
+    }
+    if (!incomingRec) {
       toast('这个文件不像本工具的存档，已忽略');
       return;
     }
+    Object.keys(incomingRec).forEach(function (c) { if (!byCode[c]) delete incomingRec[c]; });
+    var n = Object.keys(incomingRec).length;
     if (mode === 'overwrite') {
-      store.wrong = {}; store.best = {}; store.history = [];
+      store.rec = incomingRec;
       store.settings = Object.assign(blank().settings, incoming.settings || {});
       applySettings();
-      Object.keys(incoming.wrong).forEach(function (c) { if (byCode[c]) store.wrong[c] = incoming.wrong[c]; });
       store.best = incoming.best || {};
       store.history = incoming.history || [];
-      toast('已覆盖：错题库 ' + Object.keys(store.wrong).length + ' 个（含设置）');
+      toast('已覆盖：逐城记录 ' + n + ' 条（含设置）');
     } else {
       var added = 0;
-      Object.keys(incoming.wrong).forEach(function (c) {
-        if (!byCode[c]) return;
-        var a = store.wrong[c], b = incoming.wrong[c];
-        if (!a) { store.wrong[c] = { w: b.w || 1, s: b.s || 0, t: b.t || null }; added++; }
-        else {
-          a.w = (a.w || 0) + (b.w || 0);
-          a.s = Math.max(a.s || 0, b.s || 0);
-          a.t = Math.max(a.t || 0, b.t || 0) || null;
-        }
+      Object.keys(incomingRec).forEach(function (c) {
+        var a = store.rec[c], b = incomingRec[c];
+        if (!a) { store.rec[c] = b; added++; return; }
+        // 跨机合并：次数相加，连对/连错峰值取较大，时间取较近
+        a.hit += b.hit; a.miss += b.miss;
+        a.rs = Math.max(a.rs, b.rs); a.ws = Math.max(a.ws, b.ws);
+        a.peak = Math.max(a.peak || 0, b.peak || 0);
+        a.tw = Math.max(a.tw || 0, b.tw || 0); a.tr = Math.max(a.tr || 0, b.tr || 0);
       });
       Object.keys(incoming.best || {}).forEach(function (k) {
         var x = store.best[k], y = incoming.best[k];
         if (!x || (y.cleared && !x.cleared) || (y.cleared && x.cleared && y.sec < x.sec)) store.best[k] = y;
       });
       store.history = (store.history || []).concat(incoming.history || []).slice(-200);
-      toast('已合并：新增错题库 ' + added + ' 个');
+      toast('已合并：新增逐城记录 ' + added + ' 条，其余累加');
     }
     save();
     renderWrongTable(); renderStageList(); renderGlobalStat();
@@ -871,11 +1051,15 @@
     ALL_SELECTS.forEach(function (s) {
       var o = document.createElement('option');
       o.value = s.key;
-      o.textContent = s.key === 'wrong' ? '错题库（' + Object.keys(store.wrong).length + '）' :
+      o.textContent = s.key === 'wrong' ? '错题库（' + recQueue().length + '）' :
         s.key === 'all' ? '全国（' + s.codes.length + '）' : s.label + '（' + s.codes.length + '）';
       sel.appendChild(o);
     });
-    sel.addEventListener('change', function () { setStage(sel.value); });
+    sel.addEventListener('change', function () {
+      // 手动换关卡就把「只练顽固」筛掉，否则下拉里的错题库会悄悄指向另一批城市
+      if (sel.value !== 'wrong') wrongScope = 'queue';
+      setStage(sel.value);
+    });
 
     $('btnStart').addEventListener('click', function () { start(); });
     $('btnPause').addEventListener('click', togglePause);
@@ -916,18 +1100,32 @@
       });
     });
 
-    $('btnPracticeWrong').addEventListener('click', function () {
+    function practice(scope) {
+      var list = scope === 'stuck' ? stuckCodes() : recQueue();
+      if (!list.length) { toast(scope === 'stuck' ? '顽固名单是空的，说明没有一直写不出来的城市' : '待练队列是空的'); return; }
+      wrongScope = scope;
       $('stageSel').value = 'wrong'; setStage('wrong');
+    }
+    $('btnPracticeWrong').addEventListener('click', function () { practice('queue'); });
+    $('btnPracticeStuck').addEventListener('click', function () { practice('stuck'); });
+    $('wrongSegBar').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-wv]');
+      if (!b || b.getAttribute('data-wv') === wrongView) return;
+      wrongView = b.getAttribute('data-wv');
+      renderWrongTable();
     });
     $('btnClearWrong').addEventListener('click', function () {
-      if (!Object.keys(store.wrong).length) { toast('错题库本来就是空的'); return; }
-      if (!confirm('清空错题库？进度和测验记录不动。')) return;
-      store.wrong = {}; save(); renderWrongTable(); renderGlobalStat();
+      var q = recQueue();
+      if (!q.length) { toast('待练队列本来就是空的'); return; }
+      if (!confirm('把 ' + q.length + ' 个城市移出待练队列？\n累计答对/答错次数会保留，「从未答出」统计不受影响。')) return;
+      // 只归零「当前连错」让它出队；连对次数是事实，不能伪造，否则会出现「从未答出却连对 2」
+      q.forEach(function (c) { store.rec[c].ws = 0; });
+      save(); renderWrongTable(); renderGlobalStat();
       if (R.stageKey === 'wrong') setStage('wrong');
-      toast('错题库已清空');
+      toast('已移出 ' + q.length + ' 个（记录仍在）');
     });
     $('btnResetAll').addEventListener('click', function () {
-      if (!confirm('重置全部记录（错题库、通关状态、测验历史、设置）？建议先导出一份存档。')) return;
+      if (!confirm('重置全部记录（逐城累计、通关状态、测验历史、设置）？建议先导出一份存档。')) return;
       store = blank(); save(); applySettings();
       renderWrongTable(); renderStageList(); renderGlobalStat(); setStage('all');
       $('stageSel').value = 'all';
