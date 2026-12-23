@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { ENTRIES } from './intro-list.mjs';
+import { CITY_ENTRIES } from './intro-city-list.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 地级同地单位与林区不算县级市/县，不给名片
@@ -55,6 +56,23 @@ for (const [name, intro, famous] of ENTRIES) {
 const missing = Object.keys(coverage).filter((n) => !seen[n]);
 if (missing.length) problems.push('缺介绍 ' + missing.length + ' 个：' + missing.join('、'));
 
+// 地级 391 个单位名片：data.js 全量覆盖
+globalThis.window.CN_DATA = null;
+new Function('window', fs.readFileSync(path.join(ROOT, 'js/data.js'), 'utf8'))(globalThis.window);
+const cityUnits = globalThis.window.CN_DATA.units;
+const citySeen = {};
+const cityMap = {};
+for (const [name, intro] of CITY_ENTRIES) {
+  if (!cityUnits.some((u) => u.name === name)) { problems.push('地级名单外：' + name); continue; }
+  if (citySeen[name]) problems.push('地级清单重复：' + name);
+  citySeen[name] = 1;
+  const n = [...intro].length;
+  if (!n || n > 50) problems.push('地级介绍字数 ' + n + ' 不在 1~50：' + name);
+  cityMap[name] = intro;
+}
+const cityMissing = cityUnits.filter((u) => !citySeen[u.name]).map((u) => u.name);
+if (cityMissing.length) problems.push('地级缺介绍 ' + cityMissing.length + ' 个：' + cityMissing.join('、'));
+
 if (problems.length) {
   console.error('构建失败：\n' + problems.join('\n'));
   process.exit(1);
@@ -71,6 +89,10 @@ const introSrc = '/* 由 tools/build-famous.mjs 生成，勿手改。名字→�
 
 fs.writeFileSync(path.join(ROOT, 'js/county-famous.js'), famousSrc);
 fs.writeFileSync(path.join(ROOT, 'js/county-intro.js'), introSrc);
+const citySrc = '/* 由 tools/build-famous.mjs 生成，勿手改。地级 391 个单位名字→名片介绍。 */\n' +
+  'window.CN_INTRO_CITY = ' + JSON.stringify({ generatedAt: stamp, map: cityMap }) + ';\n';
+fs.writeFileSync(path.join(ROOT, 'js/city-intro.js'), citySrc);
 const maxLen = Math.max(...Object.values(introMap).map((s) => [...s].length));
-console.log('构建成功：覆盖 ' + Object.keys(introMap).length + ' / ' + Object.keys(coverage).length + ' 个县级单位；精选 市' + codes.cities.length + ' 县' + codes.counties.length + '；介绍最长 ' + maxLen + ' 字');
-console.log('county-famous.js ' + (famousSrc.length / 1048576).toFixed(2) + 'MB，county-intro.js ' + (introSrc.length / 1024).toFixed(1) + 'KB');
+const cityMax = Math.max(...Object.values(cityMap).map((s) => [...s].length));
+console.log('构建成功：县级覆盖 ' + Object.keys(introMap).length + ' / ' + Object.keys(coverage).length + '；地级覆盖 ' + Object.keys(cityMap).length + ' / ' + cityUnits.length + '；精选 市' + codes.cities.length + ' 县' + codes.counties.length + '；介绍最长 县' + maxLen + ' 地' + cityMax + ' 字');
+console.log('county-famous.js ' + (famousSrc.length / 1048576).toFixed(2) + 'MB，county-intro.js ' + (introSrc.length / 1024).toFixed(1) + 'KB，city-intro.js ' + (citySrc.length / 1024).toFixed(1) + 'KB');

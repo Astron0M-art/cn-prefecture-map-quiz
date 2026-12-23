@@ -144,6 +144,7 @@
      边界预提取在 js/county-famous.js（约 0.75MB），点「全国精选」才加载；
      介绍 js/county-intro.js（约 5KB）常驻，按市练答对时也会弹名片。 */
   var INTRO = (window.CN_INTRO || {}).map || {};
+  var INTRO_C = (window.CN_INTRO_CITY || {}).map || {};
   var FAM_CODE_SET = new Set((window.CN_INTRO || {}).codes || []);
   var famousLoaded = false, famousPromise = null;
   var FAM_C = { key: 'famc', label: '知名县级市', full: '全国精选 · 知名县级市', codes: [], count: 0, famous: true };
@@ -906,12 +907,15 @@
   var introTimer = 0;
   function showIntro(u) {
     var card = $('introCard');
-    var t = level === 'county' ? INTRO[u.name] : '';
+    var t = level === 'county' ? INTRO[u.name] : INTRO_C[u.name];
     clearTimeout(introTimer);
     if (!t) { card.hidden = true; return; }
     card.innerHTML = '';
     var b = document.createElement('b');
-    b.textContent = u.name + ' · ' + (/市$/.test(u.name) ? '县级市' : '县');
+    var tag = level === 'county'
+      ? (/市$/.test(u.name) ? '县级市' : '县')
+      : (/市$/.test(u.name) ? '地级市' : (/(自治州|盟|地区|林区|特别行政区)$/.exec(u.name) || ['', '地级'])[1]);
+    b.textContent = u.name + ' · ' + tag;
     var p = document.createElement('p');
     p.textContent = t;
     card.appendChild(b); card.appendChild(p);
