@@ -4,16 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>地级市填色练习</title>
-<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/app.css?v=famous-20261219-1">
 </head>
 <body>
 
 <header class="topbar">
   <div class="brand">
-    <h1>地级市填色练习</h1>
+    <h1 id="appTitle">地级市填色练习</h1>
     <p class="sub" id="metaLine">—</p>
   </div>
   <div class="topctl">
+    <a class="poetryLink" href="poetry.html">诗词默背</a>
+    <div class="seg levelSeg" id="levelSeg" role="group" aria-label="行政层级">
+      <button type="button" data-level="city" class="on">地级行政</button>
+      <button type="button" data-level="county">县级行政</button>
+    </div>
     <div class="seg" id="themeSeg" role="group" aria-label="外观主题">
       <button type="button" data-mode="auto" title="跟随系统" aria-label="跟随系统">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.5a8.5 8.5 0 010 17z" fill="currentColor"/></svg>
@@ -25,7 +30,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.6A8.6 8.6 0 0110.4 3.5a8.6 8.6 0 1010.1 10.1z" fill="currentColor"/></svg>
       </button>
     </div>
-    <label class="sel">关卡
+    <label class="sel countyOnly">省
+      <select id="provSel"></select>
+    </label>
+    <label class="sel"><span id="stageLabel">关卡</span>
       <select id="stageSel"></select>
     </label>
   </div>
@@ -63,6 +71,7 @@
     </div>
     <p class="mapHelp">Ctrl / ⌘ + 滚轮缩放，放大后可拖动平移</p>
     <div class="tipbox" id="tipbox" hidden></div>
+    <div class="introCard" id="introCard" hidden></div>
     <div class="mask" id="mask" hidden>
       <div class="maskCard">
         <h2 id="maskTitle">本关结束</h2>
@@ -141,6 +150,7 @@
       <label class="opt"><input type="checkbox" id="optPrefix"> 允许前缀命中（打「石家」即算石家庄）</label>
       <label class="opt"><input type="checkbox" id="optClick"> 点击区块直接判对填色（作答中不会显示地名）</label>
       <label class="opt"><input type="checkbox" id="optLabels"> 已答区块显示名称</label>
+      <label class="opt"><input type="checkbox" id="optDistricts"> 县级关卡开放市辖区（默认灰显不开放）</label>
       <label class="opt">外观主题
         <select id="optTheme">
           <option value="auto">跟随系统</option>
@@ -173,6 +183,8 @@
 <div class="toast" id="toast" hidden></div>
 
 <script src="js/data.js"></script>
-<script src="js/app.js"></script>
+<script src="js/county/index.js"></script>
+<script src="js/county-intro.js?v=famous-20261219-2"></script>
+<script src="js/app.js?v=famous-20261219-3"></script>
 </body>
 </html>

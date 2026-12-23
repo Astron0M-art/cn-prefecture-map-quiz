@@ -18,7 +18,8 @@
 
   var units = DATA.units;
   var byCode = {};
-  units.forEach(function (u) {
+  // 输入匹配用的键：正名 + 简称，去空格/全角/中点，重复键只留一个
+  function indexUnit(u) {
     var seen = {}, keys = [];
     [u.name].concat(u.aliases || []).forEach(function (k) {
       var n = norm(k);
@@ -26,7 +27,8 @@
     });
     u.keys = keys;
     byCode[u.adcode] = u;
-  });
+  }
+  units.forEach(indexUnit);
 
   /* ---------------- 关卡定义 ---------------- */
 
@@ -34,21 +36,172 @@
     return { key: 's' + s.adcode, label: s.short, full: s.name, codes: s.units.slice() };
   });
   var NATIONAL = { key: 'all', label: '全国', full: '全国 ' + units.length + ' 个地级行政区（含 4 直辖市）', codes: units.map(function (u) { return u.adcode; }) };
-  var WRONG = { key: 'wrong', label: '错题库', full: '只练没写出来的城市', codes: [] };
-  var ALL_SELECTS = [WRONG, NATIONAL].concat(STAGES);
-  // key 和中文关卡名都能反查到代码表：v1 存档的 history 只有中文名
+  var WRONG = { key: 'wrong', label: '错题库', full: '只练没写出来的地名', codes: [] };
+
+  /* ---------------- 县级图层：按省分片，用到才加载 ----------------
+     file:// 下 fetch() 被浏览器拦掉，所以分片走 <script src> 注入。
+     每片约 0.6MB，编译执行实测约 10ms；不点到的省永远不占内存。 */
+
+  var CIDX = window.CN_COUNTY_INDEX || null;
+  var countyLoaded = {};                       // provCode -> units[]
+  var countyPromises = {};
+  var COUNTY_STAGES = (CIDX ? CIDX.provinces : []).map(function (p) {
+    return { key: 'c' + p.adcode, label: p.name, full: p.name + ' 县级 ' + p.count + ' 个单位',
+             prov: p.adcode, count: p.count, codes: [] };
+  }).sort(function (a, b) { return a.count - b.count || a.prov - b.prov; });
+  var NATIONAL_C = COUNTY_STAGES.length
+    ? { key: 'call', label: '全国', full: '全国 ' + CIDX.total + ' 个县级单位',
+        provs: COUNTY_STAGES.map(function (s) { return s.prov; }), codes: [] }
+    : null;
+
+  function loadShard(prov) {
+    if (countyLoaded[prov]) return Promise.resolve(countyLoaded[prov]);
+    if (countyPromises[prov]) return countyPromises[prov];
+    countyPromises[prov] = new Promise(function (res, rej) {
+      var el = document.createElement('script');
+      el.src = 'js/county/' + prov + '.js';
+      el.onload = function () {
+        var pack = (window.CN_COUNTY || {})[prov];
+        if (!pack || !pack.units || !pack.units.length) {
+          delete countyPromises[prov];
+          rej(new Error(prov + ' 分片是空的')); return;
+        }
+        pack.units.forEach(function (u) {
+          // 直筒子市在两层是同一块地，但练习记录要分开；县级内部 ID 用负数。
+          if (u.level === 'self') u.adcode = -u.adcode;
+          indexUnit(u); projectUnit(u);
+        });
+        countyLoaded[prov] = pack.units;
+        res(pack.units);
+      };
+      el.onerror = function () {
+        delete countyPromises[prov];
+        rej(new Error('分片读不出来：js/county/' + prov + '.js'));
+      };
+      document.head.appendChild(el);
+    });
+    return countyPromises[prov];
+  }
+
+  /* ---------------- 县级 drill-down：先选省，再选市 ----------------
+     一个省上百个县太吃力，所以县级关卡拆到「地级市」粒度。
+     市辖区默认灰显不开放作答，可在设置里打开。 */
+  var countyGroups = {};        // prov -> [{key,name,codes}]
+  var COUNTY_CITY = {};         // prov -> [stage]
+  var currentCountyProv = null;
+  var lastCityOfProv = {};
+
+  function isMunicipalDistrict(u) {
+    return /区$/.test(u.name) && !/特区$/.test(u.name) && u.name !== '神农架林区';
+  }
+  function districtsOn() { return !!store.settings.countyDistricts; }
+  function groupKeyOf(u, prov) {
+    if (byCode[u.parent]) return u.parent;
+    if (u.parent === prov) return prov;
+    if (u.level === 'self') return prov + 9000;
+    return u.parent;
+  }
+  function groupName(key, prov) {
+    if (byCode[key]) return shortLabel(byCode[key]);
+    if (key === prov + 9000) return '省直辖县级';
+    var p = (CIDX ? CIDX.provinces : []).filter(function (x) { return x.adcode === prov; })[0];
+    return p ? p.name : String(key);
+  }
+  function buildCountyGroups(prov) {
+    if (countyGroups[prov]) return countyGroups[prov];
+    var map = {};
+    (countyLoaded[prov] || []).forEach(function (u) {
+      var k = groupKeyOf(u, prov);
+      (map[k] || (map[k] = { key: k, name: groupName(k, prov), codes: [] })).codes.push(u.adcode);
+    });
+    var arr = Object.keys(map).map(Number).sort(function (a, b) { return a - b; })
+      .map(function (k) { return map[k]; });
+    countyGroups[prov] = arr;
+    COUNTY_CITY[prov] = arr.map(function (g) {
+      return { key: 'c' + g.key, label: g.name, full: g.name, prov: prov, group: g.key, codes: [], count: 0 };
+    });
+    return arr;
+  }
+  function groupCodes(prov, key) {
+    var g = (countyGroups[prov] || []).filter(function (x) { return x.key === key; })[0];
+    return g ? g.codes : [];
+  }
+  function answerableCodes(prov, key) {
+    return groupCodes(prov, key).filter(function (c) {
+      return districtsOn() || !isMunicipalDistrict(byCode[c]);
+    });
+  }
+  function refreshCityStages(prov) {
+    var pn = (CIDX.provinces.filter(function (p) { return p.adcode === prov; })[0] || {}).name || '';
+    (COUNTY_CITY[prov] || []).forEach(function (s) {
+      s.count = answerableCodes(prov, s.group).length;
+      s.full = pn + ' · ' + s.label + ' 县级 ' + s.count + ' 个可练单位' + (districtsOn() ? '' : '（市辖区灰显）');
+    });
+  }
+
+  /* ---------------- 全国精选：知名县级市 / 知名县 ----------------
+     374 个县级市 + 1460 个县全背仍然太大，挑最出名的 60+60 做两关入门。
+     边界预提取在 js/county-famous.js（约 0.75MB），点「全国精选」才加载；
+     介绍 js/county-intro.js（约 5KB）常驻，按市练答对时也会弹名片。 */
+  var INTRO = (window.CN_INTRO || {}).map || {};
+  var FAM_CODE_SET = new Set((window.CN_INTRO || {}).codes || []);
+  var famousLoaded = false, famousPromise = null;
+  var FAM_C = { key: 'famc', label: '知名县级市', full: '全国精选 · 知名县级市', codes: [], count: 0, famous: true };
+  var FAM_X = { key: 'famx', label: '知名县', full: '全国精选 · 知名县', codes: [], count: 0, famous: true };
+  function loadFamous() {
+    if (famousLoaded) return Promise.resolve();
+    if (famousPromise) return famousPromise;
+    famousPromise = new Promise(function (res, rej) {
+      var el = document.createElement('script');
+      el.src = 'js/county-famous.js';
+      el.onload = function () {
+        var pack = window.CN_FAMOUS;
+        if (!pack || !pack.units || !pack.units.length) {
+          famousPromise = null; rej(new Error('精选分片是空的')); return;
+        }
+        pack.units.forEach(function (u) { indexUnit(u); projectUnit(u); });
+        FAM_C.codes = pack.cities.slice(); FAM_C.count = pack.cities.length;
+        FAM_C.full = '全国精选 · 知名县级市 ' + pack.cities.length + ' 个（产业与故里记忆锚点）';
+        FAM_X.codes = pack.counties.slice(); FAM_X.count = pack.counties.length;
+        FAM_X.full = '全国精选 · 知名县 ' + pack.counties.length + ' 个（山水与人文记忆锚点）';
+        COUNTY_CITY['fam'] = [FAM_C, FAM_X];
+        famousLoaded = true;
+        res();
+      };
+      el.onerror = function () {
+        famousPromise = null;
+        rej(new Error('精选分片读不出来：js/county-famous.js'));
+      };
+      document.head.appendChild(el);
+    });
+    return famousPromise;
+  }
+
+  // 关卡列表按层级切换；地级那条路径的数组内容和以前完全一致
+  function selectsFor(level) {
+    if (level === 'county' && COUNTY_STAGES.length) {
+      return [WRONG].concat(COUNTY_CITY[currentCountyProv] || []);
+    }
+    return [WRONG, NATIONAL].concat(STAGES);
+  }
+  var SELECTS = selectsFor('city');
+  var level = 'city';
+  var cityCodes = new Set(units.map(function (u) { return u.adcode; }));
+  var ALL_SELECTS = [WRONG, NATIONAL].concat(STAGES).concat(NATIONAL_C ? [NATIONAL_C] : [], COUNTY_STAGES);
+  // key 都能反查代码表；中文名只按地级旧存档建立，避免「陕西」被县级空表覆盖
   var STAGE_CODES = {};
-  ALL_SELECTS.forEach(function (s) { if (s.key !== 'wrong') STAGE_CODES[s.label] = s.codes; });
-  ALL_SELECTS.forEach(function (s) { if (s.key !== 'wrong') STAGE_CODES[s.key] = s.codes; });
   var STAGE_LABEL2KEY = {};
-  ALL_SELECTS.forEach(function (s) { if (s.key !== 'wrong') STAGE_LABEL2KEY[s.label] = s.key; });
+  [WRONG, NATIONAL].concat(STAGES).forEach(function (s) {
+    if (s.key !== 'wrong') { STAGE_CODES[s.label] = s.codes; STAGE_LABEL2KEY[s.label] = s.key; }
+  });
+  ALL_SELECTS.forEach(function (s) { if (s.key !== 'wrong') STAGE_CODES[s.key] = s.codes; });
 
   /* ---------------- 存储 ---------------- */
 
   function blank() {
     return {
       version: 2,
-      settings: { prefix: true, clickFill: false, labels: true, master: 2, secPerCity: 20, theme: 'auto', pinRail: false },
+      settings: { prefix: true, clickFill: false, labels: true, master: 2, secPerCity: 20, theme: 'auto', pinRail: false, level: 'city', countyDistricts: false, countyProv: 0, countyCity: '' },
       // adcode -> {hit 答对次数, miss 答错次数, rs 当前连对, ws 当前连错, peak 历史最长连错, tw/tr 最近答错/答对}
       // 只增不删：练熟只是暂时离开待练队列，证据留在本机。
       rec: {},
@@ -105,8 +258,7 @@
       if (obj && obj.settings) base.settings = Object.assign(base.settings, obj.settings);
       if (obj && obj.best) base.best = obj.best;
       if (obj && obj.history) base.history = obj.history;
-      // 数据版本变了可能删过城市，清掉不认识的代码
-      Object.keys(base.rec).forEach(function (c) { if (!byCode[c]) delete base.rec[c]; });
+      // 县级按需加载，启动时尚未读到的记录不能当垃圾删掉
       return base;
     } catch (e) {
       console.warn('本机记录读不出来，按新记录开始：', e);
@@ -140,7 +292,8 @@
   var C0 = Math.cos(25 * RAD) * Math.cos(25 * RAD) + 2 * n0 * Math.sin(25 * RAD);
   var rho0 = Math.sqrt(C0 - 2 * n0 * Math.sin(37 * RAD)) / n0;
 
-  units.forEach(function (u) {
+  // 投影 + 包围盒 + 标注锚点。县级分片加载后也要走同一个函数，所以单独抽出来。
+  function projectUnit(u) {
     u.prj = u.geom.map(function (poly) {
       return poly.map(function (ring) {
         return ring.map(function (pt) {
@@ -171,7 +324,8 @@
     } else {
       u.mid = [(bx0 + bx1) / 2, (by0 + by1) / 2];
     }
-  });
+  }
+  units.forEach(projectUnit);
 
   // 南海九段线单独投影一份，画在图上但不参与答题
   var JD_BOX = null;
@@ -243,7 +397,7 @@
 
     var allCodes = view.fgCodes.concat(view.bgCodes);
     // 视野里有三沙市就意味着要画南海，九段线一并纳入裁剪范围，不能被裁掉
-    var hasNanhai = !!JD_BOX && allCodes.indexOf(460300) >= 0;
+    var hasNanhai = !!JD_BOX && allCodes.some(function (c) { return Math.floor(Math.abs(c) / 100) === 4603; });
     var box = fitBox(hasNanhai ? allCodes : (view.fgCodes.length ? allCodes : view.bgCodes),
                      hasNanhai ? JD_BOX : null);
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
@@ -265,7 +419,7 @@
       var u = byCode[c]; if (!u) return;
       var p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       p.setAttribute('d', pathOf(u));
-      p.setAttribute('class', 'u' + (view.bgCodes.indexOf(c) >= 0 ? ' bg' : ''));
+      p.setAttribute('class', 'u' + (view.bgCodes.indexOf(c) >= 0 ? (view.ctx ? ' ctx' : ' bg') : ''));
       p.dataset.code = c;
       if (R.ok.has(c)) p.classList.add('done');
       p.addEventListener('mouseenter', onHover);
@@ -286,19 +440,81 @@
     applyZoom();
   }
 
-  // 区块在屏幕上太窄就跳过地名，否则全国关会糊成一团；放大后会自动补上
-  function labelFits(u) {
-    return (u.box[2] - u.box[0]) * tr.s * zoom.k >= 34;
+  var labelRaf = 0;
+  function scheduleLabels() {
+    if (labelRaf) return;
+    labelRaf = requestAnimationFrame(function () { labelRaf = 0; refreshLabels(); });
   }
 
   function refreshLabels() {
     if (!vp || !tr) return;
     [].forEach.call(vp.querySelectorAll('text.lbl'), function (t) { t.remove(); });
     if (!store.settings.labels) return;
+
+    var W = svg.clientWidth, H = svg.clientHeight;
+    var candidates = [];
     view.fgCodes.forEach(function (c) {
       if (!R.ok.has(c)) return;
-      var u = byCode[c];
-      if (u && labelFits(u)) addLabel(u);
+      var u = byCode[c]; if (!u) return;
+      var w = (u.box[2] - u.box[0]) * tr.s * zoom.k;
+      var h = (u.box[3] - u.box[1]) * tr.s * zoom.k;
+      if (w < 18 || h < 9) return;
+      var text = shortLabel(u);
+      var chars = 0;
+      for (var i = 0; i < text.length; i++) chars += text.charCodeAt(i) > 255 ? 1 : 0.56;
+      var fit = Math.min(w * 0.88 / chars, h * 0.5);
+      var cap = 15 / Math.pow(zoom.k, 0.12);
+      var font = Math.min(cap, fit);
+      if (font < 9) return;
+      var x = (u.mid[0] - tr.x0) * tr.s + tr.ox;
+      var y = (tr.y1 - u.mid[1]) * tr.s + tr.oy;
+      var rx = zoom.tx + x * zoom.k, ry = zoom.ty + y * zoom.k;
+      if (rx < -200 || rx > W + 200 || ry < -200 || ry > H + 200) return;
+      candidates.push({ u: u, text: text, font: font, x: x, y: y, area: w * h });
+    });
+    candidates.sort(function (a, b) { return b.area - a.area; });
+
+    var nodes = candidates.map(function (item) {
+      var t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      t.setAttribute('class', 'lbl');
+      t.setAttribute('x', item.x.toFixed(1));
+      t.setAttribute('y', item.y.toFixed(1));
+      t.style.fontSize = (item.font / zoom.k).toFixed(2) + 'px';
+      t.textContent = item.text;
+      vp.appendChild(t);
+      return t;
+    });
+
+    var grid = {}, CELL = 72;
+    function cellKeys(box) {
+      var keys = [];
+      var cx0 = Math.floor(box.x0 / CELL), cx1 = Math.floor(box.x1 / CELL);
+      var cy0 = Math.floor(box.y0 / CELL), cy1 = Math.floor(box.y1 / CELL);
+      for (var cx = cx0; cx <= cx1; cx++) for (var cy = cy0; cy <= cy1; cy++) keys.push(cx + ',' + cy);
+      return keys;
+    }
+    candidates.forEach(function (item, i) {
+      var t = nodes[i];
+      var bb = t.getBBox();
+      var pad = 2 / zoom.k;
+      var box = {
+        x0: zoom.tx + (bb.x - pad) * zoom.k,
+        x1: zoom.tx + (bb.x + bb.width + pad) * zoom.k,
+        y0: zoom.ty + (bb.y - pad) * zoom.k,
+        y1: zoom.ty + (bb.y + bb.height + pad) * zoom.k
+      };
+      if (box.x1 < 0 || box.x0 > W || box.y1 < 0 || box.y0 > H) { t.remove(); return; }
+      var keys = cellKeys(box), overlap = false;
+      for (var k = 0; k < keys.length && !overlap; k++) {
+        var arr = grid[keys[k]];
+        if (!arr) continue;
+        for (var j = 0; j < arr.length; j++) {
+          var p = arr[j];
+          if (box.x0 < p.x1 && box.x1 > p.x0 && box.y0 < p.y1 && box.y1 > p.y0) { overlap = true; break; }
+        }
+      }
+      if (overlap) { t.remove(); return; }
+      keys.forEach(function (key) { (grid[key] || (grid[key] = [])).push(box); });
     });
   }
 
@@ -310,13 +526,10 @@
   function applyZoom() {
     if (vp) {
       vp.setAttribute('transform', 'translate(' + zoom.tx.toFixed(1) + ' ' + zoom.ty.toFixed(1) + ') scale(' + zoom.k.toFixed(4) + ')');
-      [].forEach.call(vp.querySelectorAll('text.lbl'), function (t) {
-        t.setAttribute('font-size', (11 / zoom.k).toFixed(2));
-      });
     }
     $('zoomLbl').textContent = zoom.k.toFixed(1) + '×';
     $('map').classList.toggle('draggable', zoom.k > 1);
-    refreshLabels();
+    scheduleLabels();
   }
 
   function setZoom(k2, px, py) {
@@ -424,31 +637,94 @@
   function resolveCodes(stage) {
     if (stage.key === 'wrong') {
       return (wrongScope === 'stuck' ? stuckCodes() : recQueue())
-        .sort(function (a, b) { return byCode[a].prov - byCode[b].prov; });
+        .sort(function (a, b) {
+          var pa = byCode[a] ? byCode[a].prov : Math.abs(a), pb = byCode[b] ? byCode[b].prov : Math.abs(b);
+          return pa - pb;
+        });
     }
     return stage.codes.slice();
   }
 
-  function setStage(stageKey, autostart) {
-    var stage = ALL_SELECTS.filter(function (s) { return s.key === stageKey; })[0] || NATIONAL;
+  function ensureCodes(codes) {
+    var provs = {}, needFamous = false;
+    codes.forEach(function (c) {
+      if (cityCodes.has(c) || byCode[c]) return;
+      if (FAM_CODE_SET.has(c)) { needFamous = true; return; }
+      var prov = Math.floor(Math.abs(c) / 10000) * 10000;
+      if (CIDX && CIDX.provinces.some(function (p) { return p.adcode === prov; })) provs[prov] = 1;
+    });
+    var jobs = Object.keys(provs).map(function (p) { return loadShard(+p); });
+    if (needFamous) jobs.push(loadFamous());
+    return Promise.all(jobs);
+  }
+
+  function ensureStage(stage, onProgress) {
+    if (stage.group != null) {
+      return loadShard(stage.prov).then(function () {
+        buildCountyGroups(stage.prov);
+        refreshCityStages(stage.prov);
+        stage.codes.length = 0;
+        answerableCodes(stage.prov, stage.group).forEach(function (c) { stage.codes.push(c); });
+      });
+    }
+    if (stage.prov && !countyLoaded[stage.prov]) {
+      return loadShard(stage.prov).then(function (list) {
+        stage.codes.length = 0;
+        list.forEach(function (u) { stage.codes.push(u.adcode); });
+      });
+    }
+    if (stage.provs && !stage.codes.length) {
+      var done = 0;
+      return Promise.all(stage.provs.map(function (p) {
+        return loadShard(p).then(function () {
+          done++;
+          if (onProgress) onProgress(done, stage.provs.length);
+        });
+      })).then(function () {
+        stage.codes.length = 0;
+        stage.provs.forEach(function (p) {
+          countyLoaded[p].forEach(function (u) { stage.codes.push(u.adcode); });
+        });
+      });
+    }
+    return Promise.resolve();
+  }
+
+  var stageRequest = 0;
+  var stageLoading = false;
+
+  function resetForStage(stage, codes) {
     view.stage = stage;
     R.stageKey = stage.key;
-    R.codes = resolveCodes(stage);
+    R.codes = codes;
     R.ok = new Set();
     R.finished = false;
     stopClock();
     R.running = false; R.paused = false; R.acc = 0; R.limitMs = 0;
-
     view.fgCodes = R.codes.slice();
+    view.ctx = false;
     if (stage.key === 'wrong') {
-      view.bgCodes = units.map(function (u) { return u.adcode; })
-        .filter(function (c) { return R.codes.indexOf(c) < 0; });
+      view.bgCodes = Object.keys(byCode).map(Number).filter(function (c) { return R.codes.indexOf(c) < 0; });
+    } else if (stage.group != null) {
+      view.bgCodes = groupCodes(stage.prov, stage.group).filter(function (c) { return R.codes.indexOf(c) < 0; });
+    } else if (stage.famous) {
+      // 全国精选：用地级轮廓当底图给方位感，灰底实线、不可点
+      view.bgCodes = units.map(function (u) { return u.adcode; });
+      view.ctx = true;
     } else {
       view.bgCodes = [];
     }
+  }
 
+  function activateStage(stage, autostart) {
+    stageLoading = false;
+    resetForStage(stage, resolveCodes(stage));
+    var sel = $('stageSel');
+    if (sel.querySelector('option[value="' + stage.key + '"]')) sel.value = stage.key;
     $('stageName').textContent = stage.full;
     $('input').value = '';
+    $('introCard').hidden = true;
+    clearTimeout(introTimer);
     renderMap();
     syncHud();
     syncButtons();
@@ -459,9 +735,48 @@
     else hint('选好关卡点「开始」，或直接按回车。');
   }
 
+  function findStage(key) {
+    return ALL_SELECTS.filter(function (s) { return s.key === key; })[0] ||
+      (COUNTY_CITY[currentCountyProv] || []).filter(function (s) { return s.key === key; })[0] ||
+      NATIONAL;
+  }
+
+  function setStage(stageKey, autostart) {
+    var stage = findStage(stageKey);
+    var token = ++stageRequest;
+    var codes = stage.key === 'wrong' ? resolveCodes(stage) : stage.codes.slice();
+    var needsLoad = (stage.group != null && !stage.codes.length) ||
+      (stage.famous && !famousLoaded) ||
+      (stage.prov && stage.group == null && !countyLoaded[stage.prov]) ||
+      (stage.provs && !stage.codes.length) || (stage.key === 'wrong' && codes.some(function (c) { return !byCode[c]; }));
+    if (!needsLoad) { activateStage(stage, autostart); return; }
+
+    resetForStage(stage, codes);
+    stageLoading = true;
+    $('stageName').textContent = stage.full;
+    $('input').value = '';
+    $('stageSel').value = stage.key;
+    syncHud(); syncButtons(); syncRail(); renderMap(); renderStageList();
+    hint('正在加载' + stage.label + '地图…');
+    var job = stage.famous ? loadFamous() : (stage.prov || stage.provs ? ensureStage(stage, function (done, total) {
+      if (token === stageRequest) hint('正在加载全国县级地图：' + done + ' / ' + total + ' 个省…');
+    }) : ensureCodes(codes));
+    job.then(function () {
+      if (token !== stageRequest) return;
+      activateStage(stage, autostart);
+    }).catch(function (e) {
+      if (token !== stageRequest) return;
+      stageLoading = false;
+      syncButtons();
+      hint(e.message + '，请确认 js/county 文件夹和页面放在一起。');
+      toast(e.message);
+    });
+  }
+
   function start(opts) {
     opts = opts || {};
-    if (!R.codes.length) { toast('这一组没有可练的城市'); return; }
+    if (stageLoading) { toast('地图还在加载，请稍等'); return; }
+    if (!R.codes.length) { toast('这一组没有可练的地名'); return; }
     R.ok = new Set();
     R.finished = false;
     if (!opts.keepInput) $('input').value = '';
@@ -511,6 +826,7 @@
   }
 
   function syncButtons() {
+    $('btnStart').disabled = stageLoading;
     $('btnStart').textContent = R.running ? '重新开始' : '开始';
     $('btnPause').disabled = !R.running;
     $('btnPause').textContent = R.paused ? '继续' : '暂停';
@@ -552,12 +868,13 @@
 
   function onInput() {
     if (composing || R.paused) return;
+    if (stageLoading) { hint('地图还在加载，请稍等。'); return; }
     var v = $('input').value;
     if (!norm(v)) return;
     // 直接开打就开局；结算卡还盖着时不抢这一下，免得把刚跑完的结果抹掉
     if (!R.running) {
       if (!$('mask').hidden) return;
-      if (!R.codes.length) { hint('这一组没有可练的城市，换一个关卡。'); return; }
+      if (!R.codes.length) { hint('这一组没有可练的地名，换一个关卡。'); return; }
       start({ keepInput: true });
     }
     var m = match(v);
@@ -566,7 +883,7 @@
     else if (norm(v).length >= 3) {
       $('input').classList.add('shake');
       setTimeout(function () { $('input').classList.remove('shake'); }, 300);
-      hint('没有以「' + v + '」开头的城市，检查一下字。');
+      hint('没有以「' + v + '」开头的地名，检查一下字。');
     } else {
       // 字还太短，别把上一条「✓」留在屏上，容易误判成已经答对了
       hint('正在输入「' + v + '」…');
@@ -581,21 +898,28 @@
     if (store.settings.labels) refreshLabels();
     syncHud(); syncButtons();
     hint('✓ ' + u.name + '　（' + u.provName + '）');
+    showIntro(u);
     if (left() === 0) finish('本关全部写出');
   }
 
-  function addLabel(u) {
-    if (!vp) return;
-    var t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    t.setAttribute('class', 'lbl');
-    t.setAttribute('x', ((u.mid[0] - tr.x0) * tr.s + tr.ox).toFixed(1));
-    t.setAttribute('y', ((tr.y1 - u.mid[1]) * tr.s + tr.oy).toFixed(1));
-    t.setAttribute('font-size', (11 / zoom.k).toFixed(2));
-    t.textContent = shortLabel(u);
-    vp.appendChild(t);
+  // 答对弹名片：≤50 字的记忆锚点（产业/美食/山水/典故/名人），6.5 秒后自退
+  var introTimer = 0;
+  function showIntro(u) {
+    var card = $('introCard');
+    var t = level === 'county' ? INTRO[u.name] : '';
+    clearTimeout(introTimer);
+    if (!t) { card.hidden = true; return; }
+    card.innerHTML = '';
+    var b = document.createElement('b');
+    b.textContent = u.name + ' · ' + (/市$/.test(u.name) ? '县级市' : '县');
+    var p = document.createElement('p');
+    p.textContent = t;
+    card.appendChild(b); card.appendChild(p);
+    card.hidden = false;
+    introTimer = setTimeout(function () { card.hidden = true; }, 6500);
   }
 
-  function shortLabel(u) { return u.name.replace(/(市|地区|盟|林区|自治州|县)$/, ''); }
+  function shortLabel(u) { return u.name.replace(/(自治州|自治县|自治旗|地区|林区|特区|盟|市|县|区|旗)$/, ''); }
 
   /* ---------------- 结算 ---------------- */
 
@@ -631,6 +955,7 @@
 
     store.history.push({
       at: Date.now(), stage: view.stage.label, key: R.stageKey,
+      level: R.stageKey === 'wrong' ? 'mixed' : level,
       total: R.codes.length, ok: R.ok.size, sec: Math.round(sec / 1000), missed: missedCodes
     });
     if (store.history.length > 200) store.history = store.history.slice(-200);
@@ -673,7 +998,7 @@
     var ul = $('stageList');
     ul.innerHTML = '';
     var clearedAll = 0;
-    ALL_SELECTS.forEach(function (s) {
+    SELECTS.forEach(function (s) {
       if (s.key === 'wrong') return;
       var li = document.createElement('li');
       if (s.key === R.stageKey) li.className = 'cur';
@@ -682,7 +1007,7 @@
       var b = store.best[s.key];
       var prog = document.createElement('span');
       prog.className = 'prog';
-      var total = s.codes.length;
+      var total = s.count || s.codes.length;
       var done = b && b.cleared;
       if (done) clearedAll++;
       prog.innerHTML = (done ? '<span class="tick">✓</span> ' : '') + total +
@@ -691,7 +1016,126 @@
       li.addEventListener('click', function () { setStage(s.key); $('stageSel').value = s.key; });
       ul.appendChild(li);
     });
-    $('stagesStat').textContent = '已通关 ' + clearedAll + ' / ' + (ALL_SELECTS.length - 1) + ' 组';
+    $('stagesStat').textContent = '已通关 ' + clearedAll + ' / ' + (SELECTS.length - 1) + ' 组';
+  }
+
+  function fillStageOptions() {
+    var sel = $('stageSel');
+    sel.innerHTML = '';
+    SELECTS.forEach(function (s) {
+      var o = document.createElement('option');
+      o.value = s.key;
+      var total = s.group != null ? s.count : (s.count || (s.key === 'call' ? CIDX.total : s.codes.length));
+      o.textContent = s.key === 'wrong' ? '错题库（' + recQueue().length + '）' :
+        (s.key === 'all' || s.key === 'call' ? '全国（' + total + '）' : s.label + '（' + total + '）');
+      sel.appendChild(o);
+    });
+    sel.value = R.stageKey;
+  }
+
+  function applyLevelChrome() {
+    document.title = level === 'county' ? '中国县级行政区填色练习' : '地级市填色练习';
+    $('appTitle').textContent = document.title;
+    document.body.dataset.level = level;
+    $('stageLabel').textContent = level === 'county' ? '市' : '关卡';
+    $('input').placeholder = level === 'county' ? '输入县、县级市或旗名，自动匹配' : '输入城市名，自动匹配，无需回车';
+    $('metaLine').textContent = level === 'county'
+      ? (CIDX ? CIDX.total + ' 个县级行政区 · 先选省再选市 · 市辖区默认灰显' : '县级数据未找到') + ' · 数据 ' + (CIDX ? CIDX.generatedAt : '—')
+      : DATA.meta.unitCount + ' 个地级行政区 · 含台湾省 22 县市与港澳 · 数据 ' + DATA.meta.generatedAt;
+  }
+
+  function fillProvOptions() {
+    var sel = $('provSel');
+    sel.innerHTML = '';
+    var o0 = document.createElement('option');
+    o0.value = 'fam';
+    o0.textContent = '全国精选（县级市／县）';
+    sel.appendChild(o0);
+    (CIDX ? CIDX.provinces : []).forEach(function (p) {
+      var o = document.createElement('option');
+      o.value = p.adcode;
+      o.textContent = p.name + '（' + p.count + '）';
+      sel.appendChild(o);
+    });
+  }
+
+  // 县级：定位省 → 加载分片 → 列出该省各市 → 默认挑一个有可练单位的市
+  function setCountyProvince(prov, autoAdvance, depth) {
+    depth = depth || 0;
+    if (prov === 'fam') {
+      currentCountyProv = 'fam';
+      store.settings.countyProv = 'fam';
+      $('provSel').value = 'fam';
+      save();
+      loadFamous().then(function () {
+        SELECTS = selectsFor('county');
+        fillStageOptions();
+        renderStageList();
+        var want = lastCityOfProv['fam'] || store.settings.countyCity;
+        var pick = want === 'famx' ? FAM_X : FAM_C;
+        lastCityOfProv['fam'] = pick.key;
+        setStage(pick.key);
+      }).catch(function (e) {
+        stageLoading = false;
+        syncButtons();
+        hint(e.message + '，请确认 js/county-famous.js 和页面放在一起。');
+        toast(e.message);
+      });
+      return;
+    }
+    currentCountyProv = prov;
+    store.settings.countyProv = prov;
+    $('provSel').value = prov;
+    save();
+    loadShard(prov).then(function () {
+      buildCountyGroups(prov);
+      refreshCityStages(prov);
+      SELECTS = selectsFor('county');
+      fillStageOptions();
+      renderStageList();
+      var stages = COUNTY_CITY[prov] || [];
+      var usable = stages.filter(function (s) { return s.count > 0; });
+      if (!usable.length && autoAdvance && depth < CIDX.provinces.length) {
+        var idx = CIDX.provinces.findIndex(function (p) { return p.adcode === prov; });
+        var next = CIDX.provinces[(idx + 1) % CIDX.provinces.length];
+        setCountyProvince(next.adcode, true, depth + 1);
+        return;
+      }
+      var want = lastCityOfProv[prov] || store.settings.countyCity;
+      var pick = usable.filter(function (s) { return s.key === want; })[0] || usable[0] || stages[0];
+      if (!pick) { hint('这个省暂时没有可练的县级单位。'); return; }
+      lastCityOfProv[prov] = pick.key;
+      setStage(pick.key);
+    }).catch(function (e) {
+      stageLoading = false;
+      syncButtons();
+      hint(e.message + '，请确认 js/county 文件夹和页面放在一起。');
+      toast(e.message);
+    });
+  }
+
+  function setLevel(next, keepStage) {
+    if (next === 'county' && !COUNTY_STAGES.length) { toast('没有找到县级数据分片'); return; }
+    if (next === level && !keepStage) return;
+    level = next;
+    store.settings.level = level;
+    SELECTS = selectsFor(level);
+    wrongScope = 'queue';
+    [].forEach.call(document.querySelectorAll('#levelSeg button'), function (b) {
+      b.classList.toggle('on', b.dataset.level === level);
+    });
+    applyLevelChrome();
+    fillStageOptions();
+    save();
+    if (!keepStage) {
+      if (level === 'county') {
+        setCountyProvince(store.settings.countyProv || CIDX.provinces[0].adcode, true);
+        return;
+      }
+      var first = SELECTS.filter(function (s) { return s.key !== 'wrong' && s.key !== 'all' && s.key !== 'call' && !(store.best[s.key] && store.best[s.key].cleared); })[0] || SELECTS[2];
+      setStage(first.key);
+      $('stageSel').value = first.key;
+    }
   }
 
   /* ---------------- 错题库（两层：永久记录 + 派生视图） ---------------- */
@@ -704,7 +1148,7 @@
   function recQueue() {
     return Object.keys(store.rec).map(Number).filter(function (c) {
       var r = store.rec[c];
-      return r && byCode[c] && r.ws > 0 && r.rs < masterN();
+      return r && Number.isFinite(c) && r.ws > 0 && r.rs < masterN();
     });
   }
 
@@ -713,8 +1157,27 @@
   function stuckCodes() {
     return Object.keys(store.rec).map(Number).filter(function (c) {
       var r = store.rec[c];
-      return r && byCode[c] && (r.hit === 0 || (r.peak || 0) >= 3);
+      return r && Number.isFinite(c) && (r.hit === 0 || (r.peak || 0) >= 3);
     });
+  }
+
+  function levelOfCode(c) { return cityCodes.has(c) ? 'city' : 'county'; }
+
+  function provNameOfCode(c) {
+    var u = byCode[c];
+    if (u) return u.provName;
+    var code = Math.floor(Math.abs(c) / 10000) * 10000;
+    for (var i = 0; i < ALL_SELECTS.length; i++) {
+      var s = ALL_SELECTS[i];
+      if (s.prov === code || s.key === 's' + code) return s.label;
+    }
+    return String(code);
+  }
+
+  function hydrateRecordShards() {
+    return ensureCodes(Object.keys(store.rec).map(Number)).then(function () {
+      renderWrongTable();
+    }).catch(function (e) { console.warn('部分县级记录的地图未能加载', e); });
   }
 
   function stageLabelOf(key) {
@@ -727,18 +1190,19 @@
     var q = {}, g = {};
     recQueue().forEach(function (c) { q[c] = 1; });
     Object.keys(store.rec).map(Number).forEach(function (c) {
-      if (!byCode[c] || !store.rec[c]) return;
-      var p = byCode[c].provName;
-      (g[p] = g[p] || []).push(c);
+      if (!store.rec[c] || !Number.isFinite(c)) return;
+      var k = levelOfCode(c) + '§' + provNameOfCode(c);
+      (g[k] = g[k] || []).push(c);
     });
-    return Object.keys(g).map(function (p) {
-      var list = g[p].sort(function (a, b) {
+    return Object.keys(g).map(function (k) {
+      var parts = k.split('§');
+      var list = g[k].sort(function (a, b) {
         var ra = recOf(a), rb = recOf(b);
         return (!!rb.ws - !!ra.ws) || (rb.peak - ra.peak) || (rb.miss - ra.miss) ||
-          byCode[a].name.localeCompare(byCode[b].name, 'zh');
+          String(byCode[a] ? byCode[a].name : a).localeCompare(String(byCode[b] ? byCode[b].name : b), 'zh');
       });
       return {
-        prov: p, codes: list, qset: q,
+        prov: parts[1], level: parts[0], codes: list, qset: q,
         sum: list.reduce(function (s, c) { return s + recOf(c).miss; }, 0),
         never: list.filter(function (c) { return recOf(c).hit === 0; }).length,
         queue: list.filter(function (c) { return q[c]; }).length
@@ -755,8 +1219,9 @@
       // 旧存档只有中文关卡名，新记录有 key，必须先归成同一个主键，否则同一关会拆成两行
       var key = (h.key && STAGE_CODES[h.key]) ? h.key : STAGE_LABEL2KEY[h.stage];
       if (!key) return;
-      var k = key + '§' + (h.level || 'city');
-      var it = g[k] || (g[k] = { label: stageLabelOf(key), level: h.level || 'city', best: 0, total: h.total,
+      var lv = h.level || (key.charAt(0) === 'c' ? 'county' : 'city');
+      var k = key + '§' + lv;
+      var it = g[k] || (g[k] = { key: key, label: stageLabelOf(key), level: lv, best: 0, total: h.total,
         lastOk: 0, lastMissed: h.missed || [], lastAt: 0, lastSec: 0, runs: 0 });
       it.runs++;
       it.total = Math.max(it.total, h.total || 0);
@@ -775,13 +1240,15 @@
   var wrongScope = 'queue';
 
   // 徽标互斥，按信息量排序：从未答出 > 历史峰值连错 > 待练 > 已出队
+  function levelText(lv) { return lv === 'county' ? '县级' : (lv === 'mixed' ? '混合' : '地级'); }
+
   function wrongCityRow(c, queued) {
     var u = byCode[c], r = recOf(c), tag;
     if (r.hit === 0) tag = '<span class="badge never">从未答出</span>';
     else if ((r.peak || 0) >= 3) tag = '<span class="badge repeat">峰值连错' + r.peak + '</span>';
     else if (queued) tag = '<span class="badge queue">待练</span>';
     else tag = '<span class="badge out">已出队</span>';
-    return '<tr><td class="city">' + u.name + ' ' + tag + '</td>' +
+    return '<tr><td class="city">' + (u ? u.name : '县级单位 ' + c) + ' ' + tag + '</td>' +
       '<td class="num">' + r.hit + '</td><td class="num">' + r.miss + '</td>' +
       '<td class="num">' + (r.rs || 0) + '</td>' +
       '<td class="num">' + (r.tw ? new Date(r.tw).toLocaleDateString('zh-CN') : '—') + '</td></tr>';
@@ -799,11 +1266,12 @@
     });
 
     if (wrongView === 'city') {
-      thead.innerHTML = '<th>城市</th><th>答对</th><th>答错</th><th>连对</th><th>最近答错</th>';
+      thead.innerHTML = '<th>地名</th><th>答对</th><th>答错</th><th>连对</th><th>最近答错</th>';
       wrongGroups().forEach(function (grp) {
         var hr = document.createElement('tr');
         hr.className = 'grp';
-        hr.innerHTML = '<td colspan="5">' + grp.prov + ' · 地级　<span class="gc">有记录 ' + grp.codes.length +
+        hr.innerHTML = '<td colspan="5">' + grp.prov + ' · ' + levelText(grp.level) +
+          '<span class="gc">有记录 ' + grp.codes.length +
           ' · 待练 ' + grp.queue + ' · 从未答出 ' + grp.never + '</span></td>';
         tb.appendChild(hr);
         grp.codes.forEach(function (c) {
@@ -823,7 +1291,7 @@
         var miss = r.lastMissed.length
           ? r.lastMissed.map(function (c) { return byCode[c] ? byCode[c].name : c; }).join('、')
           : '无';
-        tr2.innerHTML = '<td>' + r.label + ' · 地级</td>' +
+        tr2.innerHTML = '<td>' + r.label + ' · ' + levelText(r.level) + '</td>' +
           '<td class="num" title="历史最好 ' + r.best + '/' + r.total + '">' + r.lastOk + '/' + r.total + '</td>' +
           '<td class="miss-list">' + miss + '</td>' +
           '<td class="num">' + r.runs + '</td>' +
@@ -868,9 +1336,11 @@
   function onHover(e) {
     var u = byCode[+e.target.dataset.code];
     if (!u) return;
+    if (view.ctx && view.bgCodes.indexOf(u.adcode) >= 0) { $('tipbox').hidden = true; return; }
     var t = $('tipbox');
     t.hidden = false;
     if (R.ok.has(u.adcode)) { t.textContent = '✓ ' + u.name + '　' + u.provName; return; }
+    if (view.bgCodes.indexOf(u.adcode) >= 0 && level === 'county') { t.textContent = u.name + '　市辖区 · 设置中可开放'; return; }
     if (canReveal()) { t.textContent = u.name + '　' + u.provName + '　未写出'; return; }
     t.textContent = '未写出';
   }
@@ -880,10 +1350,11 @@
     var u = byCode[+e.target.dataset.code];
     if (!u) return;
     if (view.bgCodes.indexOf(u.adcode) >= 0) return;
-    if (R.ok.has(u.adcode)) return;
+    if (R.ok.has(u.adcode)) { if (canReveal()) showIntro(u); return; }
     if (store.settings.clickFill && R.running && !R.paused) { hit(u); return; }
     if (canReveal()) {
       hint('这一关漏掉的是：' + u.name + '（' + u.provName + '）');
+      showIntro(u);
     } else {
       hint('作答中不能查地名。写不出来就点「放弃」，结束后可以自由点着看。');
     }
@@ -902,7 +1373,7 @@
   function stamp() { return new Date().toISOString().slice(0, 10); }
 
   function exportJson() {
-    download('地级市练习-存档-' + stamp() + '.json',
+    download('填色练习-存档-' + stamp() + '.json',
       JSON.stringify({ app: 'cn-prefecture-map-quiz', version: 2, exportedAt: Date.now(), store: store }, null, 2),
       'application/json;charset=utf-8');
     toast('已导出完整存档');
@@ -924,10 +1395,10 @@
         return byCode[c].name + "（对" + r.hit + "/错" + r.miss + "/峰值连错" + (r.peak || 0) + "）";
       }).join("、");
       var last = Math.max.apply(null, g.codes.map(function (c) { return recOf(c).tw || 0; }));
-      return [csvCell(g.prov + " · 地级"), g.codes.length, g.queue, g.never, csvCell(detail), g.sum,
+      return [csvCell(g.prov + " · " + levelText(g.level)), g.codes.length, g.queue, g.never, csvCell(detail), g.sum,
         csvCell(last ? new Date(last).toLocaleDateString("zh-CN") : "")].join(",");
     });
-    download("地级市错题库-" + stamp() + ".csv", "\ufeff" + head + rows.join(String.fromCharCode(10)) + String.fromCharCode(10), "text/csv;charset=utf-8");
+    download("填色练习错题库-" + stamp() + ".csv", "\ufeff" + head + rows.join(String.fromCharCode(10)) + String.fromCharCode(10), "text/csv;charset=utf-8");
     toast("已导出错题库 CSV（" + rows.length + " 个关卡）");
   }
 
@@ -959,7 +1430,6 @@
       toast('这个文件不像本工具的存档，已忽略');
       return;
     }
-    Object.keys(incomingRec).forEach(function (c) { if (!byCode[c]) delete incomingRec[c]; });
     var n = Object.keys(incomingRec).length;
     if (mode === 'overwrite') {
       store.rec = incomingRec;
@@ -987,9 +1457,13 @@
       toast('已合并：新增逐城记录 ' + added + ' 条，其余累加');
     }
     save();
+    var wantedLevel = store.settings.level === 'county' && COUNTY_STAGES.length ? 'county' : 'city';
+    if (wantedLevel !== level) setLevel(wantedLevel);
+    hydrateRecordShards();
     renderWrongTable(); renderStageList(); renderGlobalStat();
     renderMap();
     if (R.stageKey === 'wrong') setStage('wrong');
+    else if (!SELECTS.some(function (s) { return s.key === R.stageKey; })) setStage(SELECTS[1].key);
   }
 
   /* ---------------- 杂项 ---------------- */
@@ -1035,6 +1509,7 @@
     $('optPrefix').checked = store.settings.prefix;
     $('optClick').checked = store.settings.clickFill;
     $('optLabels').checked = store.settings.labels;
+    $('optDistricts').checked = !!store.settings.countyDistricts;
     $('optMaster').value = String(store.settings.master);
     var sec = store.settings.secPerCity || 0;
     if (!$('optSec').querySelector('option[value="' + sec + '"]')) {
@@ -1048,17 +1523,37 @@
 
   function bind() {
     var sel = $('stageSel');
-    ALL_SELECTS.forEach(function (s) {
-      var o = document.createElement('option');
-      o.value = s.key;
-      o.textContent = s.key === 'wrong' ? '错题库（' + recQueue().length + '）' :
-        s.key === 'all' ? '全国（' + s.codes.length + '）' : s.label + '（' + s.codes.length + '）';
-      sel.appendChild(o);
-    });
     sel.addEventListener('change', function () {
       // 手动换关卡就把「只练顽固」筛掉，否则下拉里的错题库会悄悄指向另一批城市
       if (sel.value !== 'wrong') wrongScope = 'queue';
+      if (level === 'county' && sel.value !== 'wrong') {
+        lastCityOfProv[currentCountyProv] = sel.value;
+        store.settings.countyCity = sel.value;
+        save();
+      }
       setStage(sel.value);
+    });
+
+    $('provSel').addEventListener('change', function () {
+      setCountyProvince(this.value === 'fam' ? 'fam' : +this.value, false);
+    });
+
+    $('optDistricts').addEventListener('change', function () {
+      store.settings.countyDistricts = this.checked;
+      save();
+      if (level === 'county' && currentCountyProv && currentCountyProv !== 'fam') {
+        refreshCityStages(currentCountyProv);
+        fillStageOptions();
+        renderStageList();
+        var st = findStage(R.stageKey);
+        if (st && st.group != null) { st.codes.length = 0; setStage(st.key); }
+        else renderMap();
+      }
+    });
+
+    $('levelSeg').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-level]');
+      if (b) setLevel(b.dataset.level);
     });
 
     $('btnStart').addEventListener('click', function () { start(); });
@@ -1068,8 +1563,8 @@
     $('btnRetry').addEventListener('click', function () { $('mask').hidden = true; start(); });
     $('btnCloseMask').addEventListener('click', function () { $('mask').hidden = true; });
     $('btnNextStage').addEventListener('click', function () {
-      var i = ALL_SELECTS.findIndex(function (s) { return s.key === R.stageKey; });
-      var next = ALL_SELECTS[(i + 1) % ALL_SELECTS.length];
+      var i = SELECTS.findIndex(function (s) { return s.key === R.stageKey; });
+      var next = SELECTS[(i + 1) % SELECTS.length];
       sel.value = next.key;
       setStage(next.key);
     });
@@ -1127,7 +1622,9 @@
     $('btnResetAll').addEventListener('click', function () {
       if (!confirm('重置全部记录（逐城累计、通关状态、测验历史、设置）？建议先导出一份存档。')) return;
       store = blank(); save(); applySettings();
-      renderWrongTable(); renderStageList(); renderGlobalStat(); setStage('all');
+      renderWrongTable(); renderStageList(); renderGlobalStat();
+      setLevel('city');
+      setStage('all');
       $('stageSel').value = 'all';
       toast('已恢复到全新状态');
     });
@@ -1175,13 +1672,27 @@
     line.textContent = m.unitCount + ' 个地级行政区 · 含台湾省 22 县市与港澳 · 数据 ' + m.generatedAt;
     line.title = m.scope + ' · 边界数据源：' + m.source;
     applySettings();
+    level = store.settings.level === 'county' && COUNTY_STAGES.length ? 'county' : 'city';
+    store.settings.level = level;
+    SELECTS = selectsFor(level);
+    applyLevelChrome();
+    [].forEach.call(document.querySelectorAll('#levelSeg button'), function (b) {
+      b.classList.toggle('on', b.dataset.level === level);
+    });
     bind();
+    fillProvOptions();
+    fillStageOptions();
     renderWrongTable();
+    hydrateRecordShards();
     renderStageList();
     renderGlobalStat();
-    var first = STAGES.filter(function (s) { return !(store.best[s.key] && store.best[s.key].cleared); })[0] || STAGES[0];
-    $('stageSel').value = first.key;
-    setStage(first.key);
+    if (level === 'county') {
+      setCountyProvince(store.settings.countyProv || CIDX.provinces[0].adcode, true);
+    } else {
+      var first = SELECTS.filter(function (s) { return s.key !== 'wrong' && s.key !== 'all' && s.key !== 'call' && !(store.best[s.key] && store.best[s.key].cleared); })[0] || SELECTS[2];
+      $('stageSel').value = first.key;
+      setStage(first.key);
+    }
     // 等布局稳定后再画一次，避免首屏拿到 0 尺寸
     requestAnimationFrame(function () { renderMap(); });
   }

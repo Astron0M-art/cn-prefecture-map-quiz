@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>诗词默背 · 日课</title>
+<link rel="stylesheet" href="css/poetry.css?v=recite-7">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <span class="seal">日課</span>
+    <div>
+      <h1>诗词默背</h1>
+      <p id="metaLine">—</p>
+    </div>
+  </div>
+  <div class="tools">
+    <a class="tool" href="index.html">地图填色</a>
+    <button type="button" class="tool" id="btnTheme"><span id="themeLbl">自动</span></button>
+    <button type="button" class="tool on" id="btnSound"><span id="soundLbl">音效开</span></button>
+    <label class="tool range">字号
+      <input type="range" id="optFont" min="24" max="46" step="1" value="34">
+    </label>
+    <button type="button" class="tool" id="btnExport">导出</button>
+    <button type="button" class="tool danger" id="btnReset">重置</button>
+  </div>
+</header>
+
+<main class="stage">
+  <div class="roundBar">
+    <span class="roundLbl" id="roundLbl">第 1 轮</span>
+    <div class="track"><i id="roundFill"></i></div>
+    <span class="roundCount" id="roundCount">0 / 73</span>
+  </div>
+  <div class="dots" id="dots" aria-label="本轮每首默背状态"></div>
+
+  <section class="card" id="card">
+    <div class="stamp" id="stamp">過</div>
+    <div class="kind" id="qKind">诗</div>
+    <h2 id="qTitle">—</h2>
+    <p class="author" id="qAuthor">—</p>
+    <div class="text" id="qText" hidden></div>
+    <div class="btns" id="btnsHidden">
+      <button type="button" class="reveal" id="btnReveal">背完了，看原文核对</button>
+    </div>
+    <div class="btns" id="btnsRevealed" hidden>
+      <button type="button" class="pass" id="btnPass">✓ 默背对了</button>
+      <button type="button" class="fail" id="btnFail">✗ 没背对，再记忆</button>
+    </div>
+    <p class="tip" id="tip">心里默背一遍，再点「看原文核对」对照。</p>
+  </section>
+
+  <section class="card doneCard" id="doneCard" hidden>
+    <div class="kind">毕</div>
+    <h2>第 <span id="doneRound">1</span> 轮背完了</h2>
+    <p class="author" id="doneSummary">—</p>
+    <div class="btns">
+      <button type="button" class="pass" id="btnNextRound">开始第 <span id="nextRoundNo">2</span> 轮</button>
+    </div>
+  </section>
+
+  <footer class="stats">
+    <span>累计默背 <b id="stPass">0</b></span>
+    <span>看原文 <b id="stForgot">0</b></span>
+    <span>完成轮数 <b id="stRounds">0</b></span>
+  </footer>
+</main>
+
+<div class="toast" id="toast"><span id="toastMsg"></span><button type="button" id="toastUndo" hidden>撤销</button></div>
+
+<script src="js/poetry-data.js"></script>
+<script src="js/poetry.js?v=recite-3"></script>
+</body>
+</html>

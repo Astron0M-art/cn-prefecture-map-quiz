@@ -158,6 +158,23 @@ body {
 .seg button svg { width: 17px; height: 17px; display: block; }
 .seg button:hover { color: var(--ink); }
 .seg button.on { background: var(--seg-on-bg); color: var(--seg-on-ink); box-shadow: 0 1px 3px rgba(0,0,0,.16); }
+.levelSeg button { width: auto; padding: 0 12px; font-size: 13px; }
+.poetryLink {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  font-size: 13px;
+  color: var(--ink);
+  text-decoration: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  transition: .18s;
+}
+.poetryLink:hover { color: var(--accent); border-color: var(--accent); }
+.countyOnly { display: none; }
+body[data-level="county"] .countyOnly { display: flex; }
 select, input[type=text] {
   font: inherit;
   color: var(--ink);
@@ -191,7 +208,7 @@ select:focus, input[type=text]:focus { outline: 2px solid var(--focus); border-c
 .chip.miss { color: var(--bad); border-color: var(--bad-line); background: var(--bad-bg); }
 .bar { flex: 1; height: 7px; background: var(--bar-track); border-radius: 999px; overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--bar-a), var(--bar-b)); transition: width .25s ease; }
-.stageName { font-size: 13px; color: var(--ink2); white-space: nowrap; }
+.stageName { font-size: 13px; color: var(--ink2); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- 输入行 ---------- */
 .answer { padding: 0 20px 10px; flex: 0 0 auto; }
@@ -245,6 +262,9 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
 /* 未答区块：靠灰色描边把「拼图块」的边界显出来，否则整片糊在一起 */
 #map path.u { stroke: var(--map-idle-line); stroke-width: .7; fill: var(--map-idle); cursor: pointer; transition: fill .18s; vector-effect: non-scaling-stroke; }
 #map path.u.bg { fill: var(--map-zz); stroke: var(--map-zz-line); cursor: default; }
+/* 全国精选的底图：地级轮廓只给方位感，实线淡灰、不交互，和灰显市辖区的虚线区分开 */
+#map path.u.ctx { fill: var(--map-zz); stroke: var(--map-zz-line); opacity: .38; cursor: default; }
+body[data-level="county"] #map path.u.bg { opacity: .5; stroke-dasharray: 3 3; }
 #map path.u:hover { stroke: var(--accent); stroke-width: 1.5; }
 #map path.u.done { fill: var(--ok); stroke: var(--region-stroke); }
 #map path.u.wrongmark { fill: var(--wrong); stroke: var(--region-stroke); }
@@ -282,14 +302,14 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   pointer-events: none;
 }
 #map text.lbl {
-  font-size: 11px;
   fill: #fff;
   pointer-events: none;
   text-anchor: middle;
   paint-order: stroke;
   stroke: var(--label-line);
-  stroke-width: 2px;
+  stroke-width: 1.4px;
   stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
 }
 
 .tipbox {
@@ -303,6 +323,24 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
   font-size: 13px;
   pointer-events: none;
 }
+
+/* 答对名片：记忆锚点一句话，浮在地图左下、悬停提示上方 */
+.introCard {
+  position: absolute;
+  left: 12px;
+  bottom: 46px;
+  max-width: 440px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 9px;
+  padding: 8px 12px;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  z-index: 4;
+}
+.introCard b { display: block; font-size: 13.5px; color: var(--accent); }
+.introCard p { margin: 2px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink); }
 
 /* ---------- 遮罩结果卡 ---------- */
 .mask {
@@ -516,9 +554,19 @@ button.tiny { font-size: 12px; padding: 3px 10px; }
 
 @media (max-width: 940px) {
   body { overflow: auto; }
+  .topbar { flex-wrap: wrap; gap: 10px; padding: 10px 14px; }
+  .brand { flex: 1 1 100%; }
+  .brand h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topctl { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
+  .topctl .sel { flex: 1 1 160px; }
+  .topctl .sel select { width: 100%; }
   .body { flex-direction: column; }
   .side { width: auto; flex: none; max-height: 46vh; }
   .mapwrap { min-height: 52vh; }
+  .mapHelp { display: none; }
+  .hud { flex-wrap: wrap; gap: 8px; padding: 8px 14px; }
+  .stageName { flex: 1 1 100%; white-space: normal; }
+  .introCard { max-width: calc(100% - 24px); bottom: 44px; }
   /* 窄屏是上下堆叠布局，侧栏收起没有意义，直接不启用 */
   .body.rail .side { position: static; transform: none; box-shadow: none; transition: none; }
   .body.rail .edgesensor { display: none; }
